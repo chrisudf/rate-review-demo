@@ -119,3 +119,20 @@ jobs:
           cat "$RUNNER_TEMP/moves.md" >> "$GITHUB_STEP_SUMMARY"
           title="$(python -m rates.notify site/data/rates.json --previous "$previous" --title)"
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/moves.md"
+
+      # For people without a GitHub account. Does nothing until the secrets are set
+      # (SMTP_HOST, NOTIFY_TO and a sender): see "Weekly refresh" in the README.
+      - name: Email the people who asked to be told
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          NOTIFY_FROM: ${{ secrets.NOTIFY_FROM }}
+          NOTIFY_TO: ${{ secrets.NOTIFY_TO }}
+        run: |
+          python -m rates.mail site/data/rates.json --previous "$RUNNER_TEMP/previous.json" \
+            --site https://chrisudf.github.io/rate-review/ \
+            --shared "$RUNNER_TEMP/shared-to-check.json"

@@ -108,7 +108,16 @@ def shared_lines(found: list[tuple[str, dict]], shared: list | None) -> list[str
     return lines
 
 
-def message(found: list[tuple[str, dict]], held: dict | None = None, site: str | None = None, shared: list | None = None) -> str:
+ISSUE_FOOTER = "Opened by the weekly refresh. Close it once the shared reference rates have been checked."
+
+
+def message(
+    found: list[tuple[str, dict]],
+    held: dict | None = None,
+    site: str | None = None,
+    shared: list | None = None,
+    footer: str = ISSUE_FOOTER,
+) -> str:
     # One line a paragraph: GitHub keeps the line breaks of an issue as they are written.
     lines = [
         "These lenders changed most of their variable rates by the same amount between two weekly refreshes. "
@@ -132,7 +141,7 @@ def message(found: list[tuple[str, dict]], held: dict | None = None, site: str |
     if held:
         names = ", ".join(sorted((_name(brand) for brand in held), key=str.lower))
         lines += ["", f"Not fetched in full this week, so not fully compared: {names}. Their last rates are held and compared when they are back."]
-    lines += ["", "Opened by the weekly refresh. Close it once the shared reference rates have been checked."]
+    lines += ["", footer]
     return "\n".join(lines) + "\n"
 
 

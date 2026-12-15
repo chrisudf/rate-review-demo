@@ -379,6 +379,29 @@ second issue. The step is allowed to fail: with issues turned off for the reposi
 data is still published, and only the notification is lost. Close an issue once the shared
 reference rates have been checked.
 
+People without a GitHub account can be sent the same message by email. It is off until
+these repository secrets are set (Settings, Secrets and variables, Actions):
+
+| Secret | What it is |
+|---|---|
+| `SMTP_HOST` | the mail server, for example `smtp.gmail.com` |
+| `SMTP_PORT` | optional: 587 by default, 465 for TLS from the start |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | the account to send from (an app password, not the account's own) |
+| `NOTIFY_FROM` | optional: the sender's address, when it is not the username |
+| `NOTIFY_TO` | who to tell, addresses separated by commas |
+
+`python -m rates.mail` sends one email for a refresh that recorded a move, to everyone as a
+blind copy, so the readers do not see each other and the list stays out of the repository.
+It refuses to sign in over a connection that is not encrypted. With `SMTP_HOST` or
+`NOTIFY_TO` missing it says so and sends nothing, which is not a failure. To see the email
+without sending it:
+
+```
+python -m rates.mail site/data/rates.json --previous OLD.json --dry-run
+```
+
+To take someone off the list, edit `NOTIFY_TO`.
+
 The site is static (`site/`): `compare.mjs` holds the matching and repayment maths with no DOM,
 `app.js` the page.
 
