@@ -192,21 +192,34 @@ export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
  * `panel` limits the market offers; the current lender is always checked, on the panel or not,
  * because a repricing ask needs no accreditation.
  */
+/**
+ * Dollars of a product's cashback offer to count: the low end, because which tier a loan
+ * lands in is written in free text. `channel` is how the loan would be lodged:
+ *  "direct": the borrower applies to the bank, so every offer is open to them;
+ *  "broker": only offers whose conditions do not limit them to direct or online
+ *            applications (`offer.open`). Data built before channels were read has no
+ *            `open`, and is counted as it was then.
+ */
+export function cashbackAmount(offer, channel = "direct") {
+  if (!offer) return 0;
+  if (channel === "broker" && "open" in offer) return offer.open?.min ?? 0;
+  return offer.min;
+}
+
 export function checkLoan(
   rows,
   loan,
-  { limit = 10, panel = null, fees = null, switchCost = 0, cashback = null, breakCost = 0 } = {},
+  { limit = 10, panel = null, fees = null, switchCost = 0, cashback = null, cashbackChannel = "direct", breakCost = 0 } = {},
 ) {
   // `fees` is the data's fee map; `loan.annualFee` is what the loan costs to keep today.
-  // `cashback` is the data's cashback map when offers are to be counted: the low end of each
-  // offer is used, because which tier a loan lands in is written in free text.
+  // `cashback` is the data's cashback map when offers are to be counted (see cashbackAmount).
   const offer = (row) => {
     const gross = savings(loan, row.rate);
     const net = netSavings(gross.monthly, fees?.[feeKey(row)] ?? null, {
       switchCost,
       currentAnnualFee: loan.annualFee || 0,
       sameLender: row.brand === loan.lender,
-      cashback: cashback?.[feeKey(row)]?.min ?? 0,
+      cashback: cashbackAmount(cashback?.[feeKey(row)], cashbackChannel),
       breakCost,
     });
     return { row, ...gross, net };
@@ -673,6 +686,7 @@ export function scanBook(
     fixedWindowDays = 90,
     clawbackMonths = 24,
     cashback = null,
+    cashbackChannel = "direct",
     minBreakGain = 500,
   } = {},
 ) {
@@ -690,6 +704,7 @@ export function scanBook(
       fees,
       switchCost,
       cashback,
+      cashbackChannel,
       breakCost: breaking?.cost ?? 0,
     });
     const noMatch = panel ? "no matching published rate on the panel" : "no matching published rate";
@@ -742,7 +757,7 @@ export function scanBook(
       // What matters at rollover is the rate the loan lands on, not the fixed rate it leaves.
       const revert = estimateRevertRate(rows, loan, fees);
       const rolled = revert
-        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback })
+        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel })
         : { best, atLender };
       const target = rolled.atLender ?? rolled.best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];

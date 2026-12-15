@@ -314,15 +314,37 @@ def fee_key(brand: str, product_id: str | None) -> str:
 _MONEY = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
+# Conditions that leave out a loan lodged by a broker: the offer is for people who apply to
+# the bank themselves ("applied for directly with ...", "our online application channel").
+_DIRECT_ONLY = re.compile(
+    r"\bappl(?:y|ied|ying|ications?)\b[^.]{0,40}\bdirect(?:ly)?\b"
+    r"|\bdirect(?:ly)? (?:with|to|through|customers?|applications?)\b"
+    r"|\bonline (?:applications?|cashback|offer)\b|\bappl(?:y|ied|ying) online\b"
+    r"|\bin[- ]branch\b"
+    r"|\bnot (?:available|eligible)\b[^.]{0,40}\bbrokers?\b"
+    r"|\bexclud\w+\b[^.]{0,40}\bbrokers?\b"
+    r"|\bbrokers?\b[^.]{0,30}\b(?:not eligible|ineligible|excluded)\b",
+    re.IGNORECASE,
+)
+
+
+def cashback_direct_only(text: str) -> bool:
+    """Do an offer's conditions limit it to direct or online applications?"""
+    return bool(_DIRECT_ONLY.search(text or ""))
+
+
 def product_cashback(product: dict) -> dict | None:
     """Cashback offers a refinancing borrower might get, or None.
 
-    {"min": dollars, "max": dollars, "info": [the bank's conditions, ...]}. Banks publish one
-    CASHBACK_OFFER feature per tier ("$2,000 for loans from $400,000", "$3,000 for $700,000 or
-    more") or a range in one ("2,500-3,000"); the conditions are free text, so the range is
-    kept rather than a tier picked. Offers for first-home buyers are left out.
+    {"min": dollars, "max": dollars, "info": [the bank's conditions, ...], "open": {...} | None}.
+    Banks publish one CASHBACK_OFFER feature per tier ("$2,000 for loans from $400,000",
+    "$3,000 for $700,000 or more") or a range in one ("2,500-3,000"); the conditions are free
+    text, so the range is kept rather than a tier picked. Offers for first-home buyers are
+    left out. "open" is the same range over the offers whose conditions do not limit them to
+    direct or online applications, the ones a broker-lodged loan might get; None when every
+    offer is direct only. An offer that says nothing about the channel counts as open.
     """
-    amounts, info = [], []
+    amounts, open_amounts, info = [], [], []
     for feature in product.get("features") or []:
         if (feature.get("featureType") or "").upper() != "CASHBACK_OFFER":
             continue
@@ -334,11 +356,18 @@ def product_cashback(product: dict) -> dict | None:
         if not values:
             continue
         amounts += values
+        if not cashback_direct_only(text):
+            open_amounts += values
         if text and text[:240] not in info:
             info.append(text[:240])
     if not amounts:
         return None
-    return {"min": min(amounts), "max": max(amounts), "info": info[:3]}
+    return {
+        "min": min(amounts),
+        "max": max(amounts),
+        "info": info[:3],
+        "open": {"min": min(open_amounts), "max": max(open_amounts)} if open_amounts else None,
+    }
 
 
 _NAME_NO_OFFSET = re.compile(r"\b(no|non|without)[- ]?offset\b", re.IGNORECASE)

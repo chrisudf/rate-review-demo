@@ -162,9 +162,15 @@ costs to move:
   leaving a packaged loan for a no-fee one counts in the move's favour.
 
 - **Cashback offers** are listed under the lender's fees (hover for the bank's conditions) and
-  are left out of the sums unless "Count cashback offers" is ticked. Ticked, the low end of the
-  offer comes off the cost of moving. Conditions are free text: loan size tiers, refinance
-  only, and often direct or online applications only, which rules out a broker-lodged loan.
+  are left out of the sums unless "Cashback offers" is set to count them. Counted, the low
+  end of the offer comes off the cost of moving. Two ways to count:
+  - *loan lodged by a broker*: offers whose conditions say "applied for directly", "online
+    application", "in branch" or that brokers are excluded are left out, and marked "direct
+    only" in the table;
+  - *client applies direct*: every offer counts.
+
+  An offer that says nothing about the channel is treated as open to a broker, which is not
+  the same as the bank confirming it. Loan size tiers and "refinance only" are not checked.
 
 A reprice at the current lender has no switching cost and earns no cashback. The book scan still flags on the rate
 gap alone; a candidate whose first year is negative after fees gets a note saying so.
@@ -201,7 +207,7 @@ node --test tests/compare.test.mjs
   remain, so check eligibility, fees and package costs before acting.
 - Fees are picked by name, like the exclusions, and are an estimate: package fees are counted
   even where the package is optional, and valuation and LMI are not counted. Cashbacks are
-  not checked for eligibility, and a cashback the lender takes back if the loan leaves early
+  checked for the application channel only, and a cashback the lender takes back if the loan leaves early
   is not modelled. A data file built before fees were collected shows switching costs only.
 - Break costs are a rule-of-thumb estimate from published fixed rates, not a lender's quote.
   Revert rates are read out of comparison rates, not taken from the client's contract.

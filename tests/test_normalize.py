@@ -2,6 +2,7 @@ import unittest
 
 from rates.build import build
 from rates.normalize import (
+    cashback_direct_only,
     duration_months,
     excluded_product,
     fee_key,
@@ -290,11 +291,48 @@ class CashbackTest(unittest.TestCase):
         self.assertEqual((got["min"], got["max"], got["info"]), (2000, 2000, ["Switching to us"]))
 
 
+class CashbackChannelTest(unittest.TestCase):
+    def test_conditions_that_leave_out_a_broker_lodged_loan(self):
+        for text in (
+            "Available for eligible external refinance and investor home loans applied for directly with Great Southern Bank.",
+            "Online cashback offer available on eligible loans for applications submitted through our online application channel.",
+            "Online Cashback Offer available on eligible purchased and refinanced loans",
+            "Apply online or in branch by 30 June.",
+            "Not available for loans introduced by a mortgage broker.",
+            "Excludes applications lodged through brokers.",
+            "Loans submitted via a broker are not eligible.",
+        ):
+            self.assertTrue(cashback_direct_only(text), text)
+        for text in (
+            "$2,000 cashback for new purchase or refinance home loans. Loans from $250,000 to $499,999. Max LVR 80%.",
+            "Switching to Greater Bank could score you up to $2,500 cashback. Applicable for eligible owner occupied loans.",
+            "for customers who refinance from another financial institution and settle within 120 days of the application date.",
+            "Available through your broker or directly. Paid into a direct debit account.",
+            "",
+        ):
+            self.assertFalse(cashback_direct_only(text), text)
+
+    def test_open_is_the_range_a_broker_lodged_loan_might_get(self):
+        offers = lambda *features: product_cashback(product(features=list(features)))
+        mixed = offers(
+            cashback("2000", "Switching to us could score you $2,000."),
+            cashback("3000", "Online cashback offer for applications submitted through our online application channel."),
+        )
+        self.assertEqual((mixed["min"], mixed["max"]), (2000, 3000))
+        self.assertEqual(mixed["open"], {"min": 2000, "max": 2000})
+        direct = offers(cashback("2000", "For loans applied for directly with the bank."), cashback("3000", "Applied for directly."))
+        self.assertEqual((direct["min"], direct["max"], direct["open"]), (2000, 3000, None))
+        self.assertEqual(offers(cashback("2500"))["open"], {"min": 2500, "max": 2500})  # says nothing: open
+
+
 class BuildTest(unittest.TestCase):
     def test_build_keeps_cashback_for_products_with_rates(self):
         raw = [{"brand": "Zed Bank", "error": None, "products": [product(features=[cashback("2000", "Refinance offer")])]}]
         data = build(raw, "2026-12-15T00:00:00+00:00")
-        self.assertEqual(data["cashback"], {"Zed Bank|p1": {"min": 2000.0, "max": 2000.0, "info": ["Refinance offer"]}})
+        self.assertEqual(
+            data["cashback"],
+            {"Zed Bank|p1": {"min": 2000.0, "max": 2000.0, "info": ["Refinance offer"], "open": {"min": 2000.0, "max": 2000.0}}},
+        )
 
     def test_build_lists_products_with_offset(self):
         raw = [

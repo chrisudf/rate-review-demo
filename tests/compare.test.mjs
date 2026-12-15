@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   applyColumns,
   bestOffers,
+  cashbackAmount,
   checkLoan,
   comparisonRate,
   dayOf,
@@ -784,4 +785,26 @@ test("scanBook prices a fixed rate that is ending against the rate it would roll
   assert.equal(by["no estimate"].revert, null);
   assert.equal(by["no estimate"].annual, 0);
   assert.equal(by["no estimate"].target.row.brand, "Cheap Bank");
+});
+
+test("a broker-lodged loan only counts cashbacks open to it", () => {
+  const mixed = { min: 2000, max: 3000, info: [], open: { min: 2500, max: 2500 } };
+  const direct = { min: 2000, max: 3000, info: [], open: null };
+  const old = { min: 2000, max: 3000, info: [] }; // data built before channels were read
+  assert.equal(cashbackAmount(mixed), 2000);
+  assert.equal(cashbackAmount(mixed, "broker"), 2500);
+  assert.equal(cashbackAmount(direct, "direct"), 2000);
+  assert.equal(cashbackAmount(direct, "broker"), 0);
+  assert.equal(cashbackAmount(old, "broker"), 2000);
+  assert.equal(cashbackAmount(undefined, "broker"), 0);
+
+  const rows = [row({ brand: "Other", productId: "o", rate: 6.2 })];
+  const cashback = { [feeKey(rows[0])]: direct };
+  const loan = { ...profile, rate: 7.0, years: 25, lender: "Westpac" };
+  assert.equal(checkLoan(rows, loan, { cashback }).best.net.cashback, 2000);
+  assert.equal(checkLoan(rows, loan, { cashback, cashbackChannel: "broker" }).best.net.cashback, 0);
+  const base = { client: "a", lender: "", balance: "500000", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const scan = (cashbackChannel) => scanBook([base], rows, ["Other"], { cashback, cashbackChannel })[0].target.net.cashback;
+  assert.equal(scan("direct"), 2000);
+  assert.equal(scan("broker"), 0);
 });

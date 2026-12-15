@@ -92,6 +92,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .inline { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 0.9rem; }
 .inline input { width: 80px; }
 .inline input[type="checkbox"] { width: auto; }
+.inline select { width: auto; }
 
 .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
 .tag.reprice { background: var(--accent-soft); color: var(--accent); }

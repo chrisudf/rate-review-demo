@@ -1,6 +1,7 @@
 import {
   BOOK_FIELDS,
   applyColumns,
+  cashbackAmount,
   checkLoan,
   displayName,
   feeKey,
@@ -48,8 +49,13 @@ function productCell(row) {
 // ---------- fees ----------
 
 const switchCost = () => Math.max(0, parseFloat($("#switch-cost").value) || 0);
+// How cashback offers are counted: "" (not at all), "broker" or "direct" (see cashbackAmount).
+const cashbackMode = () => $("#cashback-mode").value;
 // The data's cashback map when offers are to be counted in net figures, else null.
-const countedCashback = () => ($("#count-cashback").checked ? (DATA.cashback ?? null) : null);
+const countedCashback = () => (cashbackMode() ? (DATA.cashback ?? null) : null);
+const cashbackOptions = () => ({ cashback: countedCashback(), cashbackChannel: cashbackMode() || "direct" });
+// An offer that says it is for direct or online applications only.
+const directOnly = (offer) => "open" in offer && !offer.open;
 
 /** "$2,000" or "$2,000–$4,000". */
 const cashbackRange = (offer) =>
@@ -68,7 +74,9 @@ function feesCell(row) {
   const offer = DATA.cashback?.[feeKey(row)];
   if (offer) {
     // The bank's own conditions: loan size, refinance only, direct applications only.
-    cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || "See the lender's terms." }, `cashback ${cashbackRange(offer)}`));
+    const upTo = offer.open && offer.open.max < offer.max ? ` (${money.format(offer.max)} direct)` : "";
+    const text = directOnly(offer) ? `cashback ${cashbackRange(offer)}, direct only` : `cashback ${cashbackRange(offer.open ?? offer)}${upTo}`;
+    cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || "See the lender's terms." }, text));
   }
   return cell;
 }
@@ -106,7 +114,7 @@ function renderCheck() {
     summary.replaceChildren(el("p", {}, "Fill in rate, balance, years and LVR."));
     return;
   }
-  const costs = { fees: DATA.fees, switchCost: switchCost(), cashback: countedCashback() };
+  const costs = { fees: DATA.fees, switchCost: switchCost(), ...cashbackOptions() };
   const { offers, best, atLender } = checkLoan(DATA.rows, loan, { limit: 12, panel: PANEL, ...costs });
   const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
   const onPanel = PANEL ? " on your panel" : "";
@@ -432,7 +440,7 @@ function renderBook(records) {
     panel: PANEL,
     fees: DATA.fees,
     switchCost: switchCost(),
-    cashback: countedCashback(),
+    ...cashbackOptions(),
     fixedWindowDays,
     clawbackMonths,
   });
@@ -532,20 +540,25 @@ function csvCell(v) {
 
 /** Fee and net columns of the results CSV; blank where they do not apply or are not published. */
 function netCells(r, target) {
-  if (!target) return ["", "", "", "", ""];
+  if (!target) return ["", "", "", "", "", ""];
   const fees = DATA.fees?.[feeKey(target.row)];
   const staying = target.row.brand === r.loan.lender;
   const offer = staying ? null : DATA.cashback?.[feeKey(target.row)];
   const net = target.net;
   const months =
     staying && net.upfront === 0 ? "" : net.breakEvenMonths === Infinity ? "never" : Math.ceil(net.breakEvenMonths);
-  return [fees ? fees.upfront : "", fees ? fees.annual : "", offer ? offer.min : "", Math.round(net.firstYear), months];
+  // The offer as the chosen channel sees it; with cashbacks not counted, as a broker would.
+  const back = cashbackAmount(offer, cashbackMode() || "broker");
+  return [
+    fees ? fees.upfront : "", fees ? fees.annual : "", back || "", offer && directOnly(offer) ? "yes" : "",
+    Math.round(net.firstYear), months,
+  ];
 }
 
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "est_break_cost", "clawback_window", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "est_break_cost", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {
@@ -746,14 +759,14 @@ async function init() {
     $("#coverage").textContent += " Lender fees are not in this data yet, so net figures count switching costs only.";
   }
   // One cashback choice, shown on both tabs. The form's own listener redraws the one-loan tab.
-  const cashbackBoxes = [$("#count-cashback"), $("#book-count-cashback")];
-  for (const box of cashbackBoxes) {
+  const cashbackModes = [$("#cashback-mode"), $("#book-cashback-mode")];
+  for (const mode of cashbackModes) {
     if (!DATA.cashback) {
-      box.disabled = true;
-      box.parentElement.title = "Cashback offers are not in this data yet.";
+      mode.disabled = true;
+      mode.parentElement.title = "Cashback offers are not in this data yet.";
     }
-    box.addEventListener("change", () => {
-      for (const other of cashbackBoxes) other.checked = box.checked;
+    mode.addEventListener("change", () => {
+      for (const other of cashbackModes) other.value = mode.value;
       renderCheck();
       if (lastRecords) renderBook(lastRecords);
     });

@@ -76,15 +76,20 @@
           <label>Switching costs ($)
             <input name="switchCost" id="switch-cost" type="number" step="50" min="0" value="800" />
           </label>
-          <label class="check">
-            <input name="countCashback" id="count-cashback" type="checkbox" /> Count cashback offers
+          <label>Cashback offers
+            <select name="cashbackMode" id="cashback-mode">
+              <option value="">Not counted</option>
+              <option value="broker">Count, loan lodged by a broker</option>
+              <option value="direct">Count, client applies direct</option>
+            </select>
           </label>
         </form>
         <p class="muted">
           Switching costs are what it takes to leave the current lender: its discharge fee plus
           government registration fees. $800 is a placeholder, so enter your own figure. The new
           lender's published set-up and yearly fees are added from the data. Cashback offers are
-          shown but not counted unless ticked: many are for direct or online applications only.
+          shown but not counted unless you choose to. For a loan lodged by a broker, offers
+          that say they are for direct or online applications are left out.
         </p>
 
         <section class="finder" aria-labelledby="finder-title">
@@ -158,8 +163,12 @@
           <label class="inline">Switching costs $
             <input type="number" id="book-switch-cost" value="800" step="50" min="0" />
           </label>
-          <label class="inline">
-            <input type="checkbox" id="book-count-cashback" /> Count cashback offers
+          <label class="inline">Cashback
+            <select id="book-cashback-mode">
+              <option value="">Not counted</option>
+              <option value="broker">Count, lodged by a broker</option>
+              <option value="direct">Count, client applies direct</option>
+            </select>
           </label>
           <label class="inline">Fixed rates ending within
             <input type="number" id="fixed-window" value="90" step="30" min="0" max="730" /> days
