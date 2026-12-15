@@ -7,6 +7,8 @@ import {
   checkLoan,
   cleanReferences,
   sharedReferences,
+  NOTIFY_LINKS,
+  notifyLinks,
   contractRevert,
   dayOf,
   displayName,
@@ -686,6 +688,26 @@ function renderReferences() {
 
 const kindLabel = (kind) => REFERENCE_KINDS.find(([k]) => k === kind)?.[1] ?? kind;
 
+/** Where to sign up to be told about moves: the links of data/notify.json, when it has any. */
+async function renderNotifyLinks() {
+  let links = {};
+  try {
+    const res = await fetch("data/notify.json", { cache: "no-cache" });
+    links = res.ok ? notifyLinks(await res.json()) : {};
+  } catch {
+    // A site without the file has no links to show.
+  }
+  const ways = NOTIFY_LINKS.filter(([name]) => name !== "unsubscribe" && links[name]);
+  $("#notify-links").hidden = !ways.length;
+  if (!ways.length) return;
+  const link = (name, label) => el("a", { href: links[name], target: "_blank", rel: "noopener" }, label);
+  const parts = ["Be told when a lender moves its variable rates: "];
+  ways.forEach(([name, label], i) => parts.push(i ? ", " : "", link(name, label)));
+  parts.push(".");
+  if (links.subscribe && links.unsubscribe) parts.push(" To stop the emails, ", link("unsubscribe", "leave the email list"), ".");
+  $("#notify-links").replaceChildren(...parts);
+}
+
 /** Lenders that moved their variable rates together lately: whose reference rates to look up again. */
 function renderMoves() {
   const recent = recentMoves(DATA.moves);
@@ -709,6 +731,7 @@ function renderMoves() {
 
 function wireReferences() {
   renderMoves();
+  renderNotifyLinks();
   const select = $("#reference-lender");
   const brands = [...BRANDS].sort((a, b) => displayName(a).localeCompare(displayName(b)));
   select.append(...brands.map((brand) => el("option", { value: brand }, displayName(brand))));

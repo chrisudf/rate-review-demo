@@ -121,7 +121,7 @@ jobs:
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/moves.md"
 
       # For people without a GitHub account. Does nothing until the secrets are set
-      # (SMTP_HOST, NOTIFY_TO and a sender): see "Weekly refresh" in the README.
+      # (SMTP_HOST, a sender, and NOTIFY_TO or NOTIFY_LIST): see "Weekly refresh" in the README.
       - name: Email the people who asked to be told
         if: steps.diff.outputs.changed == 'true'
         continue-on-error: true
@@ -132,6 +132,7 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           NOTIFY_FROM: ${{ secrets.NOTIFY_FROM }}
           NOTIFY_TO: ${{ secrets.NOTIFY_TO }}
+          NOTIFY_LIST: ${{ secrets.NOTIFY_LIST }}
         run: |
           python -m rates.mail site/data/rates.json --previous "$RUNNER_TEMP/previous.json" \
             --site https://chrisudf.github.io/rate-review/ \

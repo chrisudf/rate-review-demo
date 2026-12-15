@@ -15,6 +15,8 @@ import {
   cleanReferences,
   sharedReferences,
   sharedToCheck,
+  NOTIFY_LINKS,
+  notifyLinks,
   referenceCsvProblems,
   csvHeader,
   comparisonRate,
@@ -1692,4 +1694,32 @@ test("shared entries made before a move are listed for the notification", () => 
   }
   // With no folder named it reads the repository's own site/data.
   assert.ok(Array.isArray(JSON.parse(execFileSync(process.execPath, [script], { encoding: "utf8" }))));
+});
+
+test("only safe sign-up links are shown", () => {
+  const value = {
+    about: "x",
+    subscribe: "https://groups.example.com/g/rate-review",
+    unsubscribe: "mailto:leave@example.com?subject=unsubscribe",
+    chat: "http://chat.example.com/invite",
+    issues: "javascript:alert(1)",
+  };
+  assert.deepEqual(notifyLinks(value), { subscribe: value.subscribe, unsubscribe: value.unsubscribe });
+  assert.deepEqual(notifyLinks({ subscribe: "mailto:join@example.com", unsubscribe: "https://x.example.com/a b", chat: 5 }), {});
+  assert.deepEqual(notifyLinks({ chat: "https://chat.example.com/invite", issues: "https://github.com/example/repo/issues" }), {
+    chat: "https://chat.example.com/invite",
+    issues: "https://github.com/example/repo/issues",
+  });
+  assert.deepEqual(notifyLinks({ subscribe: "", unsubscribe: "" }), {});
+  assert.deepEqual(notifyLinks(null), {});
+  assert.deepEqual(NOTIFY_LINKS.map(([name]) => name), ["subscribe", "chat", "issues", "unsubscribe"]);
+});
+
+test("site/data/notify.json holds only links the page can use", () => {
+  const file = JSON.parse(readFileSync(new URL("../site/data/notify.json", import.meta.url), "utf8"));
+  const names = NOTIFY_LINKS.map(([name]) => name);
+  assert.deepEqual(Object.keys(file).filter((key) => key !== "about" && !names.includes(key)), []);
+  // A link that is filled in must be one the page and the email will use.
+  const filled = Object.fromEntries(names.filter((name) => file[name] !== "" && file[name] != null).map((name) => [name, file[name]]));
+  assert.deepEqual(notifyLinks(file), filled);
 });

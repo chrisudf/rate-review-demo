@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rates.mail import FOOTER, compose, main, send, settings, to_html
+from rates.mail import FOOTER, compose, footer, links, main, send, settings, to_html
 
 MOVE = {"on": "2026-12-22", "since": "2026-12-15", "OO_PI": -0.25, "OO_IO": -0.25, "INV_PI": -0.25, "INV_IO": -0.25}
 ENV = {
@@ -41,6 +41,57 @@ class SettingsTest(unittest.TestCase):
         self.assertIsNone(settings({**ENV, "NOTIFY_TO": "nobody"}))
         self.assertIsNone(settings({**ENV, "SMTP_USERNAME": "apikey"}))  # no sender address
         self.assertIsNotNone(settings({**ENV, "SMTP_USERNAME": "apikey", "NOTIFY_FROM": "news@example.com"}))
+
+
+class ListTest(unittest.TestCase):
+    LINKS = {"subscribe": "https://groups.example.com/g/rate-review", "unsubscribe": "https://groups.example.com/g/rate-review/leave"}
+
+    def test_a_mailing_list_is_enough_and_goes_first(self):
+        cfg = settings({**ENV, "NOTIFY_LIST": "rate-review@groups.example.com"})
+        self.assertEqual(cfg["list"], "rate-review@groups.example.com")
+        self.assertEqual(cfg["to"], ["rate-review@groups.example.com", "a@example.com", "b@example.com"])
+        only = settings({**ENV, "NOTIFY_TO": "", "NOTIFY_LIST": "rate-review@groups.example.com"})
+        self.assertEqual(only["to"], ["rate-review@groups.example.com"])
+        # Not one address: ignored, and with nobody else to tell the feature is off.
+        self.assertEqual(settings({**ENV, "NOTIFY_LIST": "a@example.com, b@example.com"})["list"], "")
+        self.assertIsNone(settings({**ENV, "NOTIFY_TO": "", "NOTIFY_LIST": "the list"}))
+        self.assertEqual(settings(ENV)["list"], "")
+
+    def test_only_safe_links_are_used(self):
+        value = {
+            "about": "x",
+            "subscribe": "https://groups.example.com/g/rate-review",
+            "unsubscribe": "mailto:leave@example.com?subject=unsubscribe",
+            "chat": "http://chat.example.com/invite",
+            "issues": "javascript:alert(1)",
+        }
+        self.assertEqual(links(value), {"subscribe": value["subscribe"], "unsubscribe": value["unsubscribe"]})
+        self.assertEqual(links({"subscribe": "mailto:join@example.com", "unsubscribe": "https://x.example.com/a b", "chat": 5}), {})
+        self.assertEqual(links({"subscribe": "", "unsubscribe": ""}), {})
+        self.assertEqual(links(None), {})
+
+    def test_the_last_paragraph_says_how_to_leave_and_join(self):
+        self.assertEqual(footer({}), FOOTER)
+        self.assertEqual(
+            footer(self.LINKS),
+            "You are getting this because you joined the Rate Review list. To leave it: https://groups.example.com/g/rate-review/leave"
+            " Passed on to you? Join here: https://groups.example.com/g/rate-review",
+        )
+        self.assertIn("To leave it, email leave@example.com.", footer({"unsubscribe": "mailto:leave@example.com?subject=unsubscribe"}))
+        self.assertEqual(footer({"subscribe": self.LINKS["subscribe"]}), FOOTER + " Passed on to you? Join here: https://groups.example.com/g/rate-review")
+
+    def test_the_email_is_addressed_to_the_list_and_carries_the_list_headers(self):
+        mail = compose([("Westpac", MOVE)], None, None, None, "sender@example.com", "rate-review@groups.example.com", self.LINKS)
+        self.assertIn("rate-review@groups.example.com", mail["To"])
+        self.assertNotIn("sender@example.com", mail["To"])
+        self.assertEqual(mail["List-Unsubscribe"], "<https://groups.example.com/g/rate-review/leave>")
+        self.assertEqual(mail["List-Subscribe"], "<https://groups.example.com/g/rate-review>")
+        page = mail.get_body(("html",)).get_content()
+        self.assertIn('<a href="https://groups.example.com/g/rate-review/leave">', page)
+        # Without links: no list headers, and the reader is asked to reply.
+        plain = compose([("Westpac", MOVE)], None, None, None, "sender@example.com")
+        self.assertIsNone(plain["List-Unsubscribe"])
+        self.assertIn(FOOTER, plain.get_body(("plain",)).get_content())
 
 
 class HtmlTest(unittest.TestCase):
@@ -133,6 +184,24 @@ class MainTest(unittest.TestCase):
             self.assertIn("email is not set up", err)
             self.assertEqual(run(Path(self.folder.name) / "none.json")[0], 1)
         sent.assert_not_called()
+
+    def test_reads_the_links_beside_the_data_and_sends_to_the_list(self):
+        (Path(self.folder.name) / "notify.json").write_text(json.dumps(ListTest.LINKS), encoding="utf-8")
+        env = {**ENV, "NOTIFY_LIST": "rate-review@groups.example.com"}
+        with mock.patch("rates.mail.send") as sent:
+            code, _, err = run(self.new, "--previous", self.old, env=env)
+        self.assertEqual(code, 0)
+        self.assertIn("emailed the mailing list and 2 readers:", err)
+        mail, cfg = sent.call_args.args
+        self.assertEqual(cfg["to"][0], "rate-review@groups.example.com")
+        self.assertEqual(mail["List-Unsubscribe"], "<https://groups.example.com/g/rate-review/leave>")
+        # Another file can be named, and the list alone is enough.
+        other = Path(self.folder.name) / "other.json"
+        other.write_text(json.dumps({"unsubscribe": "mailto:leave@example.com"}), encoding="utf-8")
+        with mock.patch("rates.mail.send") as sent:
+            _, _, err = run(self.new, "--previous", self.old, "--links", other, env={**env, "NOTIFY_TO": ""})
+        self.assertIn("emailed the mailing list:", err)
+        self.assertEqual(sent.call_args.args[0]["List-Unsubscribe"], "<mailto:leave@example.com>")
 
     def test_dry_run_prints_the_email_and_sends_nothing(self):
         with mock.patch("rates.mail.send") as sent:

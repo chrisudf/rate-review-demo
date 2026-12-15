@@ -14,10 +14,16 @@ Where to send it comes from the environment (repository secrets, in the weekly w
     SMTP_PASSWORD
     NOTIFY_FROM    the sender's address (SMTP_USERNAME when not given)
     NOTIFY_TO      who to tell: addresses separated by commas
+    NOTIFY_LIST    the posting address of a mailing list people join and leave by themselves
 
-Without SMTP_HOST, a sender or NOTIFY_TO, nothing is sent and that is not an error: the
-feature is off until it is set up. Everyone is sent a blind copy, so nobody sees the list.
-The connection is always encrypted before the password is sent.
+Without SMTP_HOST, a sender, or one of NOTIFY_TO and NOTIFY_LIST, nothing is sent and that
+is not an error: the feature is off until it is set up. The addresses in NOTIFY_TO are
+sent blind copies, so nobody sees them. A mailing list is named in "To", which lists
+expect. The connection is always encrypted before the password is sent.
+
+This tool keeps no list of its own. Where to join and leave comes from notify.json beside
+NEW.json (--links for another file): the email says how to leave, and carries the
+List-Unsubscribe header mail programs turn into a button.
 """
 
 from __future__ import annotations
@@ -39,10 +45,43 @@ FOOTER = "You are getting this because you asked to be told when lenders move th
 _LINK = re.compile(r"https?://[^\s<>\"]+[^\s<>\".,;:)]")
 
 
+LINKS = ("subscribe", "unsubscribe", "chat", "issues")
+
+
+def links(value) -> dict:
+    """The usable links of a notify.json: https pages, and for "unsubscribe" a mailto: address too."""
+    out = {}
+    for name in LINKS:
+        link = value.get(name) if isinstance(value, dict) else None
+        if not isinstance(link, str) or any(char.isspace() or char in '<>"' for char in link):
+            continue
+        if re.match(r"https://[^/]+", link) or (name == "unsubscribe" and re.match(r"mailto:[^@?]+@[^@?]+", link)):
+            out[name] = link
+    return out
+
+
+def footer(found_links: dict) -> str:
+    """The email's last paragraph: why the reader got it, and how to leave or join."""
+    leave = found_links.get("unsubscribe")
+    if not leave:
+        text = FOOTER
+    elif leave.startswith("mailto:"):
+        text = f"You are getting this because you joined the Rate Review list. To leave it, email {leave[7:].split('?')[0]}."
+    else:
+        text = f"You are getting this because you joined the Rate Review list. To leave it: {leave}"
+    join = found_links.get("subscribe")
+    return text + (f" Passed on to you? Join here: {join}" if join else "")
+
+
 def settings(env) -> dict | None:
-    """Where to send, read from `env`; None when the feature is not set up."""
+    """Where to send, read from `env`; None when the feature is not set up.
+
+    "to" is everyone the email goes to, the mailing list first when there is one; "list" is
+    the list's address, or "".
+    """
     get = lambda name: (env.get(name) or "").strip()
-    to = []
+    posting = get("NOTIFY_LIST") if re.fullmatch(r"[^@\s,;]+@[^@\s,;]+", get("NOTIFY_LIST")) else ""
+    to = [posting] if posting else []
     for address in re.split(r"[,;\s]+", get("NOTIFY_TO")):
         if "@" in address and address not in to:
             to.append(address)
@@ -50,7 +89,15 @@ def settings(env) -> dict | None:
     if not get("SMTP_HOST") or not to or "@" not in sender:
         return None
     port = int(get("SMTP_PORT")) if get("SMTP_PORT").isdigit() else 587
-    return {"host": get("SMTP_HOST"), "port": port, "username": get("SMTP_USERNAME"), "password": env.get("SMTP_PASSWORD") or "", "sender": sender, "to": to}
+    return {
+        "host": get("SMTP_HOST"),
+        "port": port,
+        "username": get("SMTP_USERNAME"),
+        "password": env.get("SMTP_PASSWORD") or "",
+        "sender": sender,
+        "to": to,
+        "list": posting,
+    }
 
 
 def _inline(text: str) -> str:
@@ -83,13 +130,23 @@ def to_html(markdown: str) -> str:
     return '<div style="font-family:sans-serif;font-size:14px">' + "\n".join(parts) + "</div>\n"
 
 
-def compose(found, held, site, shared, sender: str) -> EmailMessage:
-    """The email: plain text with an HTML copy. It is addressed to the sender; the readers get blind copies."""
-    text = message(found, held, site, shared, footer=FOOTER)
+def compose(found, held, site, shared, sender: str, posting: str = "", found_links: dict | None = None) -> EmailMessage:
+    """The email: plain text with an HTML copy.
+
+    It is addressed to the mailing list `posting` when there is one, else to the sender;
+    readers kept by hand get blind copies either way. `found_links` (see links) gives the
+    way out its line and its header.
+    """
+    found_links = found_links or {}
+    text = message(found, held, site, shared, footer=footer(found_links))
     mail = EmailMessage()
     mail["Subject"] = title(found)
     mail["From"] = formataddr(("Rate Review", sender))
-    mail["To"] = formataddr(("Rate Review readers", sender))
+    mail["To"] = formataddr(("Rate Review readers", posting or sender))
+    if "unsubscribe" in found_links:
+        mail["List-Unsubscribe"] = f"<{found_links['unsubscribe']}>"
+    if "subscribe" in found_links:
+        mail["List-Subscribe"] = f"<{found_links['subscribe']}>"
     mail.set_content(text)
     mail.add_alternative(to_html(text), subtype="html")
     return mail
@@ -116,6 +173,7 @@ def main(argv: list[str] | None = None, env=None) -> int:
     parser.add_argument("--previous", type=Path, help="the build before; without it every recorded move counts as new")
     parser.add_argument("--site", help="address of the page, for the message")
     parser.add_argument("--shared", type=Path, help="output of tools/shared-to-check.mjs; a file that cannot be read is left out")
+    parser.add_argument("--links", type=Path, help="where readers join and leave (default: notify.json beside NEW)")
     parser.add_argument("--dry-run", action="store_true", help="print the email and send nothing")
     args = parser.parse_args(argv)
     env = os.environ if env is None else env
@@ -130,19 +188,23 @@ def main(argv: list[str] | None = None, env=None) -> int:
         return 0
     cfg = settings(env)
     held = new.get("held") if isinstance(new.get("held"), dict) else None
-    mail = compose(found, held, args.site, _read(args.shared, list), cfg["sender"] if cfg else "rate-review@example.invalid")
+    found_links = links(_read(args.links or args.new.with_name("notify.json")))
+    sender = cfg["sender"] if cfg else "rate-review@example.invalid"
+    mail = compose(found, held, args.site, _read(args.shared, list), sender, cfg["list"] if cfg else "", found_links)
     if args.dry_run:
         sys.stdout.write(mail.as_string())
         return 0
     if cfg is None:
-        print("email is not set up (SMTP_HOST, a sender and NOTIFY_TO are needed): nothing sent", file=sys.stderr)
+        print("email is not set up (SMTP_HOST, a sender and NOTIFY_TO or NOTIFY_LIST are needed): nothing sent", file=sys.stderr)
         return 0
     try:
         send(mail, cfg)
     except (smtplib.SMTPException, OSError) as error:
         print(f"the email could not be sent: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
-    print(f"emailed {len(cfg['to'])} reader{'' if len(cfg['to']) == 1 else 's'}: {mail['Subject']}", file=sys.stderr)
+    readers = len(cfg["to"]) - (1 if cfg["list"] else 0)
+    who = " and ".join(part for part in ("the mailing list" if cfg["list"] else "", f"{readers} reader{'' if readers == 1 else 's'}" if readers else "") if part)
+    print(f"emailed {who}: {mail['Subject']}", file=sys.stderr)
     return 0
 
 

@@ -402,6 +402,32 @@ python -m rates.mail site/data/rates.json --previous OLD.json --dry-run
 
 To take someone off the list, edit `NOTIFY_TO`.
 
+To let people join and leave by themselves, use a mailing list. This tool keeps no list of
+its own: a static site has nowhere to store one, and a list of addresses is not something
+to keep in a public repository. Any service that gives the list a posting address will do,
+a Google Group for example:
+
+1. Create the list, let people join it by themselves, and allow the sending account to post.
+2. Put the list's posting address in the `NOTIFY_LIST` secret. The email is then addressed
+   to the list, and the list sends it on to its members. `NOTIFY_TO` still works beside it,
+   for addresses you keep by hand; those get blind copies.
+3. Put the links in `site/data/notify.json`, which is public and ships with every link
+   empty:
+
+   | Key | What it is |
+   |---|---|
+   | `subscribe` | the page where anyone joins the list |
+   | `unsubscribe` | where a reader leaves it: a page, or `mailto:` an address |
+   | `chat` | an invitation to the chat channel |
+   | `issues` | this repository's issues page, for people with a GitHub account |
+
+The page then shows, under "Reference rates", "Be told when a lender moves its variable
+rates: by email, in the chat channel, on GitHub", with whichever links are filled in. The
+email ends with how to leave ("To leave it: ...") and how to join for someone it was passed
+on to, and carries `List-Unsubscribe` and `List-Subscribe` headers, which mail programs
+show as a button. Links must start with `https://`; anything else is ignored. With no
+`unsubscribe` link the email asks the reader to reply, as before.
+
 The news can go to a chat channel as well: a short post, one line a lender ("Westpac: −0.25
 on all four kinds of loan (2026-12-15 to 2026-12-22)"), then the lenders whose shared
 reference rates to check and a link to the page. Create an incoming webhook for the

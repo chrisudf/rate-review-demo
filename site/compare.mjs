@@ -897,6 +897,28 @@ export function entryMoves(moves, brand, entry) {
   });
 }
 
+/** The links site/data/notify.json may hold, and what each is called on the page. */
+export const NOTIFY_LINKS = [
+  ["subscribe", "by email"],
+  ["chat", "in the chat channel"],
+  ["issues", "on GitHub"],
+  ["unsubscribe", "leave the email list"],
+];
+
+/**
+ * The usable links of a notify.json, where people sign up to be told about moves: https
+ * pages, and for "unsubscribe" a mailto: address too. Anything else is left out.
+ */
+export function notifyLinks(value) {
+  const out = {};
+  for (const [name] of NOTIFY_LINKS) {
+    const link = value?.[name];
+    if (typeof link !== "string" || /[\s<>"]/.test(link)) continue;
+    if (/^https:\/\/[^/]+/.test(link) || (name === "unsubscribe" && /^mailto:[^@?]+@[^@?]+/.test(link))) out[name] = link;
+  }
+  return out;
+}
+
 /**
  * The entries of a table made before a recorded move of their lender's variable rates,
  * by lender name: [{brand, updated, source?, kinds: [{kind, rate, change, on, count}]}],
