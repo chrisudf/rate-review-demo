@@ -3,14 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Rate Review · home-loan rate gap checker</title>
+    <title data-i18n>Rate Review · home-loan rate gap checker</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <header class="top">
       <div class="wrap">
+        <button type="button" id="language" class="language" lang="zh-CN" aria-label="Switch to Chinese">中文</button>
         <h1>Rate Review</h1>
-        <p class="lede">
+        <p class="lede" data-i18n>
           Is a client paying more than they need to? Compare their variable rate with what every
           lender publishes through the Consumer Data Right.
         </p>
@@ -19,61 +20,172 @@
     </header>
 
     <main class="wrap">
+      <details class="panel" id="panel">
+        <summary><span id="panel-count">Lender panel: all lenders</span></summary>
+        <p class="muted" data-i18n>
+          Tick the lenders you can write loans with. Lowest-rate tables and refinance candidates
+          then come from these lenders only. A client's current lender is always checked for a
+          repricing ask. Your choice is saved in this browser.
+        </p>
+        <div class="actions">
+          <button type="button" id="panel-all" data-i18n>Select all</button>
+          <button type="button" id="panel-none" data-i18n>Clear</button>
+        </div>
+        <div id="panel-list" class="checks"></div>
+      </details>
+
+      <details class="panel" id="references">
+        <summary><span id="references-count">Reference rates: none entered</span></summary>
+        <p class="muted" data-i18n>
+          Lenders do not publish their reference rates in the data. Enter the ones you need and a
+          revert rate written as a margin alone ("SVR less 1.20%") is worked out from them. They
+          are saved in this browser only, with the day you entered them: a reference rate moves
+          with every rate change, so check the date. Rates marked "shared file" come with the
+          site; your own entry wins for the same lender and kind of loan. An entry is marked
+          "check" when the lender's variable rates have moved since you entered it, or when it
+          is more than 60 days old. A lender's basic products often have a reference rate of
+          their own (Westpac's Flexi First, say): name the product to enter one, and it is
+          used when the contract's revert rate names it ("Flexi First less 0.80").
+        </p>
+        <p class="muted" id="notify-links" hidden></p>
+        <div class="actions" id="reference-form">
+          <label class="inline"><span data-i18n>Lender</span> <select id="reference-lender"></select></label>
+          <label class="inline"><span data-i18n>Product (blank for the standard rate)</span> <input type="text" id="reference-product" placeholder="e.g. Flexi First" data-i18n-attr="placeholder" /></label>
+          <label class="inline"><span data-i18n>Owner occ. P&amp;I</span> <input type="number" id="reference-OO_PI" step="0.01" min="1" max="20" /></label>
+          <label class="inline"><span data-i18n>Owner occ. IO</span> <input type="number" id="reference-OO_IO" step="0.01" min="1" max="20" /></label>
+          <label class="inline"><span data-i18n>Investment P&amp;I</span> <input type="number" id="reference-INV_PI" step="0.01" min="1" max="20" /></label>
+          <label class="inline"><span data-i18n>Investment IO</span> <input type="number" id="reference-INV_IO" step="0.01" min="1" max="20" /></label>
+          <button type="button" id="reference-save" data-i18n>Save</button>
+        </div>
+        <div class="actions">
+          <button type="button" id="reference-export" disabled data-i18n>Export my rates</button>
+          <label class="button"><span data-i18n>Import a file</span><input type="file" id="reference-import" accept=".csv,text/csv" hidden /></label>
+          <span class="muted" id="reference-status" role="status"></span>
+        </div>
+        <table id="references-table" hidden>
+          <thead>
+            <tr>
+              <th data-i18n>Lender</th>
+              <th class="num" data-i18n>Owner occ. P&amp;I</th>
+              <th class="num" data-i18n>Owner occ. IO</th>
+              <th class="num" data-i18n>Investment P&amp;I</th>
+              <th class="num" data-i18n>Investment IO</th>
+              <th data-i18n>Entered</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <details id="reference-moves" hidden>
+          <summary><span id="reference-moves-count"></span></summary>
+          <p class="muted" data-i18n>
+            Between two weekly refreshes these lenders changed most of their variable rates by
+            the same amount, which is what a change of reference rate looks like in the data.
+            It is a reason to look the reference rate up again, not the new rate itself.
+          </p>
+          <table id="reference-moves-table">
+            <thead>
+              <tr>
+                <th data-i18n>Lender</th>
+                <th class="num" data-i18n>Owner occ. P&amp;I</th>
+                <th class="num" data-i18n>Owner occ. IO</th>
+                <th class="num" data-i18n>Investment P&amp;I</th>
+                <th class="num" data-i18n>Investment IO</th>
+                <th data-i18n>Between refreshes</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </details>
+      </details>
+
       <nav class="tabs" role="tablist">
-        <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="true">Check one loan</button>
-        <button role="tab" id="tab-book" aria-controls="panel-book" aria-selected="false">Scan a client book</button>
+        <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="true" data-i18n>Check one loan</button>
+        <button role="tab" id="tab-book" aria-controls="panel-book" aria-selected="false" data-i18n>Scan a client book</button>
       </nav>
 
       <section id="panel-check" role="tabpanel" aria-labelledby="tab-check">
         <form id="loan-form" class="grid">
-          <label>Current rate (% p.a.)
+          <label><span data-i18n>Current rate (% p.a.)</span>
             <input name="rate" type="number" step="0.01" min="1" max="15" value="6.89" required />
           </label>
-          <label>Loan balance ($)
+          <label><span data-i18n>Loan balance ($)</span>
             <input name="balance" type="number" step="1000" min="10000" value="600000" required />
           </label>
-          <label>Years remaining
+          <label><span data-i18n>Years remaining</span>
             <input name="years" type="number" step="1" min="1" max="40" value="26" required />
           </label>
-          <label>LVR (%)
+          <label><span data-i18n>LVR (%)</span>
             <input name="lvr" type="number" step="1" min="1" max="100" value="72" required />
           </label>
-          <label>Purpose
+          <label><span data-i18n>Purpose</span>
             <select name="purpose">
-              <option value="OO">Owner occupied</option>
-              <option value="INV">Investment</option>
+              <option value="OO" data-i18n>Owner occupied</option>
+              <option value="INV" data-i18n>Investment</option>
             </select>
           </label>
-          <label>Repayments
+          <label><span data-i18n>Repayments</span>
             <select name="repayment">
-              <option value="PI">Principal &amp; interest</option>
-              <option value="IO">Interest only</option>
+              <option value="PI" data-i18n>Principal &amp; interest</option>
+              <option value="IO" data-i18n>Interest only</option>
             </select>
           </label>
-          <label class="wide">Current lender (optional)
+          <label class="wide"><span data-i18n>Current lender (optional)</span>
             <select name="lender" id="lender-select"><option value="">—</option></select>
           </label>
+          <label class="check">
+            <input name="offset" id="offset-needed" type="checkbox" /> <span data-i18n>Offset account needed</span>
+          </label>
+          <label><span data-i18n>Fixed rate ends (blank if variable)</span>
+            <input name="fixedUntil" id="fixed-until" type="date" />
+          </label>
+          <label><span data-i18n>Revert rate in the contract (if known)</span>
+            <input name="revertRate" id="revert-rate" type="text" inputmode="decimal" placeholder="7.49 or 8.77 less 1.20" data-i18n-attr="placeholder" />
+          </label>
+          <label><span data-i18n>Current fees ($ a year)</span>
+            <input name="annualFee" type="number" step="1" min="0" value="0" />
+          </label>
+          <label><span data-i18n>Switching costs ($)</span>
+            <input name="switchCost" id="switch-cost" type="number" step="50" min="0" value="800" />
+          </label>
+          <label><span data-i18n>Cashback offers</span>
+            <select name="cashbackMode" id="cashback-mode">
+              <option value="" data-i18n>Not counted</option>
+              <option value="broker" data-i18n>Count, loan lodged by a broker</option>
+              <option value="direct" data-i18n>Count, client applies direct</option>
+            </select>
+          </label>
+          <label><span data-i18n>Expected to stay (months, blank if unknown)</span>
+            <input name="stayMonths" id="stay-months" type="number" step="1" min="0" />
+          </label>
         </form>
+        <p class="muted" data-i18n>
+          Switching costs are what it takes to leave the current lender: its discharge fee plus
+          government registration fees. $800 is a placeholder, so enter your own figure. The new
+          lender's published set-up and yearly fees are added from the data. Cashback offers are
+          shown but not counted unless you choose to. For a loan lodged by a broker, offers
+          that say they are for direct or online applications are left out.
+        </p>
 
         <section class="finder" aria-labelledby="finder-title">
-          <h2 id="finder-title">Best deal at one lender</h2>
+          <h2 id="finder-title" data-i18n>Best deal at one lender</h2>
           <div class="combo">
             <input id="lender-search" type="text" role="combobox" aria-labelledby="finder-title"
               aria-autocomplete="list" aria-expanded="false" aria-controls="lender-options"
-              placeholder="Type a lender, e.g. NAB, CBA, Macquarie" autocomplete="off" spellcheck="false" />
-            <ul id="lender-options" role="listbox" aria-label="Lenders" hidden></ul>
+              placeholder="Type a lender, e.g. NAB, CBA, Macquarie" data-i18n-attr="placeholder" autocomplete="off" spellcheck="false" />
+            <ul id="lender-options" role="listbox" aria-label="Lenders" data-i18n-attr="aria-label" hidden></ul>
           </div>
           <div id="lender-summary" class="summary" aria-live="polite"></div>
           <div class="table-wrap" id="lender-table" hidden>
             <table id="lender-deals">
               <thead>
                 <tr>
-                  <th>Type</th>
-                  <th>Product</th>
-                  <th class="num">Rate</th>
-                  <th class="num">Comparison</th>
-                  <th class="num">Repayment / mth</th>
-                  <th class="num">Saving / mth</th>
+                  <th data-i18n>Type</th>
+                  <th data-i18n>Product</th>
+                  <th class="num" data-i18n>Rate</th>
+                  <th class="num" data-i18n>Comparison</th>
+                  <th class="num" data-i18n>Repayment / mth</th>
+                  <th class="num" data-i18n>Saving / mth</th>
                 </tr>
               </thead>
               <tbody></tbody>
@@ -81,18 +193,21 @@
           </div>
         </section>
 
-        <h2>Lowest variable rates across all lenders</h2>
+        <h2 id="offers-title">Lowest variable rates across all lenders</h2>
         <div id="check-summary" class="summary" aria-live="polite"></div>
         <div class="table-wrap">
           <table id="offers">
             <thead>
               <tr>
-                <th>Lender</th>
-                <th>Product</th>
-                <th class="num">Rate</th>
-                <th class="num">Comparison</th>
-                <th class="num">Repayment / mth</th>
-                <th class="num">Saving / mth</th>
+                <th data-i18n>Lender</th>
+                <th data-i18n>Product</th>
+                <th class="num" data-i18n>Rate</th>
+                <th class="num" data-i18n>Comparison</th>
+                <th class="num" data-i18n>Repayment / mth</th>
+                <th class="num" data-i18n>Saving / mth</th>
+                <th class="num" data-i18n>Lender fees</th>
+                <th class="num" data-i18n>Net first year</th>
+                <th class="num" data-i18n>Break-even</th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -101,31 +216,70 @@
       </section>
 
       <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" hidden>
-        <p>
-          Upload a CSV of variable-rate loans. The file is read in your browser and never uploaded.
+        <p data-i18n-html>
+          Upload a CSV of home loans. The file is read in your browser and never uploaded.
           Columns: <code>client, lender, balance, rate, years_left, lvr, purpose, repayment</code>.
+          An export from a CRM or aggregator with other headers works too: its columns are matched
+          after loading and can be changed under "Columns".
+        </p>
+        <p class="muted" data-i18n-html>
+          Optional columns: <code>annual_fee</code> (package or service fees the client pays today),
+          <code>offset</code> (<code>yes</code> when the client uses an offset account),
+          <code>fixed_until</code> (last day of a fixed rate, e.g. <code>2027-03-31</code> or
+          <code>31/03/2027</code>; leave blank for variable loans), <code>settled</code> (settlement
+          date of a loan you wrote, to watch the clawback window).
         </p>
         <div class="actions">
-          <label class="button">Choose CSV<input type="file" id="book-file" accept=".csv,text/csv" hidden /></label>
-          <button type="button" id="load-sample">Load sample book</button>
-          <label class="inline">Flag when cheaper by at least
+          <label class="button"><span data-i18n>Choose CSV</span><input type="file" id="book-file" accept=".csv,text/csv" hidden /></label>
+          <button type="button" id="load-sample" data-i18n>Load sample book</button>
+          <label class="inline"><span data-i18n>Flag when cheaper by at least</span>
             <input type="number" id="threshold" value="0.25" step="0.05" min="0" max="3" /> %
           </label>
-          <button type="button" id="download" disabled>Download results</button>
+          <label class="inline"><span data-i18n>Switching costs $</span>
+            <input type="number" id="book-switch-cost" value="800" step="50" min="0" />
+          </label>
+          <label class="inline"><span data-i18n>Cashback</span>
+            <select id="book-cashback-mode">
+              <option value="" data-i18n>Not counted</option>
+              <option value="broker" data-i18n>Count, lodged by a broker</option>
+              <option value="direct" data-i18n>Count, client applies direct</option>
+            </select>
+          </label>
+          <label class="inline" title="A cashback that is repayable if the loan leaves sooner is counted without the part that goes back. Blank: nothing is taken off. A stay_months column in the file wins for that client." data-i18n-attr="title"><span data-i18n>Clients stay</span>
+            <input type="number" id="book-stay-months" step="6" min="0" max="120" /> <span data-i18n>months</span>
+          </label>
+          <label class="inline"><span data-i18n>Fixed rates ending within</span>
+            <input type="number" id="fixed-window" value="90" step="30" min="0" max="730" /> <span data-i18n>days</span>
+          </label>
+          <label class="inline"><span data-i18n>Clawback window</span>
+            <input type="number" id="clawback-months" value="24" step="6" min="0" max="60" /> <span data-i18n>months</span>
+          </label>
+          <button type="button" id="download" disabled data-i18n>Download results</button>
         </div>
+        <details class="panel" id="columns" hidden>
+          <summary><span data-i18n>Columns</span> <span class="chip" id="columns-count"></span></summary>
+          <p class="muted" data-i18n>
+            How this file's columns are read. Change any that are wrong; the choice is remembered
+            in this browser for files with the same headers. Fields marked * are needed for a scan.
+          </p>
+          <p id="columns-missing" class="columns-missing" hidden></p>
+          <div class="columns" id="columns-list"></div>
+        </details>
         <div id="book-summary" class="summary" aria-live="polite"></div>
         <div class="table-wrap">
           <table id="book">
             <thead>
               <tr>
-                <th>Client</th>
-                <th>Lender</th>
-                <th class="num">Balance</th>
-                <th class="num">Rate</th>
-                <th>Action</th>
-                <th>Target</th>
-                <th class="num">Target rate</th>
-                <th class="num">Saving / yr</th>
+                <th data-i18n>Client</th>
+                <th data-i18n>Lender</th>
+                <th class="num" data-i18n>Balance</th>
+                <th class="num" data-i18n>Rate</th>
+                <th data-i18n>Action</th>
+                <th data-i18n>Target</th>
+                <th class="num" data-i18n>Target rate</th>
+                <th class="num" data-i18n>Saving / yr</th>
+                <th class="num" data-i18n>Net first yr</th>
+                <th class="num" data-i18n>Break-even</th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -136,9 +290,9 @@
 
     <footer class="wrap foot">
       <p>
-        Demo only. Rates are what lenders publish through the Consumer Data Right, filtered to
+        <span data-i18n>Demo only. Rates are what lenders publish through the Consumer Data Right, filtered to
         loans an ordinary borrower can apply for; eligibility, fees and package costs vary, and
-        this is not credit assistance or advice. <span id="coverage"></span>
+        this is not credit assistance or advice.</span> <span id="coverage"></span>
       </p>
     </footer>
 

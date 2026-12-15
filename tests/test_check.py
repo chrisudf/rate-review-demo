@@ -1,6 +1,6 @@
 import unittest
 
-from rates.check import KEY_LENDERS, problems
+from rates.check import KEY_LENDERS, problems, same_data
 
 
 def data(n_rows, n_brands=60, rate=6.2):
@@ -34,6 +34,15 @@ class CheckTest(unittest.TestCase):
         d = data(2000)
         d["rows"][0]["rate"] = None
         self.assertTrue(any("outside" in p for p in problems(d, None)))
+
+    def test_same_data_looks_at_more_than_the_rates(self):
+        old = {"fetchedAt": "2026-12-15", "brands": [{"error": "timed out"}], **data(10)}
+        self.assertTrue(same_data({**old, "fetchedAt": "2026-12-22", "brands": []}, old))
+        self.assertFalse(same_data({**old, **data(10, rate=6.1)}, old))
+        # A file from before these parts existed: the first build with them must be kept.
+        for part in ("fees", "offset", "cashback", "moves", "held"):
+            self.assertFalse(same_data({**old, part: {}}, old), part)
+            self.assertFalse(same_data({**old, part: {"a": 1}}, {**old, part: {"a": 2}}), part)
 
 
 if __name__ == "__main__":

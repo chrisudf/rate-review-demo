@@ -23,6 +23,24 @@ body { margin: 0; line-height: 1.5; }
 .top h1 { margin: 0 0 4px; font-size: 1.6rem; letter-spacing: -0.01em; }
 .lede { margin: 0; color: var(--muted); max-width: 70ch; }
 .meta { margin: 10px 0 0; font-size: 0.85rem; color: var(--muted); }
+/* The other language, at the top right of the header. */
+.language { float: right; margin: 2px 0 6px 12px; padding: 4px 10px; font-size: 0.85rem; color: var(--muted); }
+.language:hover { color: var(--ink); border-color: var(--muted); }
+.language:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.panel { margin: 18px 0 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+.panel summary { cursor: pointer; font-weight: 600; }
+.panel p { margin: 10px 0 0; max-width: 80ch; }
+.panel details { margin-top: 12px; }
+.panel details summary { font-weight: 500; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 16px; margin: 4px 0 6px; }
+.checks label, label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); font-size: 0.9rem; }
+label.check { align-self: end; padding-bottom: 8px; }
+.columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 16px; margin: 10px 0 6px; }
+.columns select { width: 100%; }
+.columns .eg { min-height: 1.1em; font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.columns-missing { color: var(--bad); }
+.chip { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #eef0f2; color: var(--muted); font-size: 0.72rem; white-space: nowrap; }
 
 .tabs { display: flex; gap: 4px; margin: 22px 0 16px; border-bottom: 1px solid var(--line); }
 .tabs button {
@@ -79,10 +97,15 @@ button, .button {
 button:disabled { opacity: 0.5; cursor: default; }
 .inline { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 0.9rem; }
 .inline input { width: 80px; }
+.inline input[type="checkbox"] { width: auto; }
+.inline select { width: auto; }
 
 .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
 .tag.reprice { background: var(--accent-soft); color: var(--accent); }
 .tag.refi { background: var(--warn-soft); color: var(--warn); }
+.tag.breakq { background: #f1eafa; color: #5b2d91; }
+.tag.expiring { background: #e6eefb; color: #1f4f9c; }
+.tag.clawback { background: var(--bad-soft); color: var(--bad); margin-top: 3px; }
 .tag.ok, .tag.none { background: #eef0f2; color: var(--muted); }
 .tag.err { background: var(--bad-soft); color: var(--bad); }
 .note { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }

@@ -1,7 +1,8 @@
 name: refresh-rates
 
-# Weekly: fetch every lender's CDR home-loan rates, check them, commit the new
-# site/data/rates.json here, then publish site/ to chrisudf.github.io/rate-review/.
+# Weekly: fetch every lender's CDR home-loan rates, check them, read the lenders' reference
+# rates again from their pages, commit the new site/data/rates.json and
+# site/data/reference-rates.csv here, then publish site/ to chrisudf.github.io/rate-review/.
 on:
   schedule:
     - cron: "0 20 * * 1" # Monday 20:00 UTC = Tuesday 06:00 Brisbane
@@ -9,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  issues: write # to open an issue when lenders move their variable rates
 
 concurrency:
   group: refresh-rates
@@ -31,7 +33,7 @@ jobs:
       - name: Tests
         run: |
           python -m unittest discover -s tests -t .
-          node --test tests/compare.test.mjs
+          node --test tests/compare.test.mjs tests/i18n.test.mjs
 
       - name: Fetch rates
         run: |
@@ -41,33 +43,57 @@ jobs:
       - name: Check before publishing
         run: python -m rates.check site/data/rates.json --previous "$RUNNER_TEMP/previous.json"
 
-      - name: Did any rate change?
+      # Allowed to fail: the shared table then stays as it was, and the page goes on
+      # flagging the entries to check. Lenders whose page cannot be read are in the report.
+      - name: Read the lenders' reference rates again
+        id: references
+        continue-on-error: true
+        run: |
+          if ! python -m rates.references site/data/reference-rates.csv \
+              --rates site/data/rates.json --report "$RUNNER_TEMP/references.md"; then
+            git checkout -- site/data/reference-rates.csv
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/references.md" >> "$GITHUB_STEP_SUMMARY"
+          if git diff --quiet -- site/data/reference-rates.csv; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Did the data change?
         id: diff
         run: |
           python - "$RUNNER_TEMP/previous.json" <<'EOF'
           import json, os, sys
-          old = json.load(open(sys.argv[1], encoding="utf-8"))["rows"]
-          new = json.load(open("site/data/rates.json", encoding="utf-8"))["rows"]
-          same = old == new
-          print("rates unchanged since last week" if same else "rates changed")
+          sys.path.insert(0, os.getcwd())
+          from rates.check import same_data
+          old = json.load(open(sys.argv[1], encoding="utf-8"))
+          new = json.load(open("site/data/rates.json", encoding="utf-8"))
+          same = same_data(new, old)
+          print("data unchanged since last week" if same else "data changed")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"changed={'false' if same else 'true'}\n")
           EOF
 
-      - name: Commit data to this repo
-        if: steps.diff.outputs.changed == 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add site/data/rates.json
-          git commit -m "data: weekly CDR rate refresh $(date -u +%F)"
-          # main may have moved during the fetch (a PR merged).
-          git pull --rebase origin main
-          git push
-
       - name: Keep the old file when nothing changed
         if: steps.diff.outputs.changed != 'true'
         run: git checkout -- site/data/rates.json
+
+      - name: Commit data to this repo
+        if: steps.diff.outputs.changed == 'true' || steps.references.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data/rates.json site/data/reference-rates.csv
+          if [ "${{ steps.diff.outputs.changed }}" = "true" ]; then
+            git commit -m "data: weekly CDR rate refresh $(date -u +%F)"
+          else
+            git commit -m "data: reference rates read again $(date -u +%F)"
+          fi
+          # main may have moved during the fetch (a PR merged).
+          git pull --rebase origin main
+          git push
 
       # Always runs: site code may have changed even when the rates have not.
       - name: Check out the Pages repo
@@ -93,3 +119,62 @@ jobs:
             git commit -m "rate-review: weekly CDR rate refresh $(date -u +%F)"
             git push
           fi
+
+      # From here on, allowed to fail: telling people must never stop the data being published.
+      - name: Which shared reference rates the moves touch
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        run: node tools/shared-to-check.mjs > "$RUNNER_TEMP/shared-to-check.json"
+
+      # An issue goes by email to whoever watches this repository's issues.
+      - name: Tell watchers which lenders moved their variable rates
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous="$RUNNER_TEMP/previous.json"
+          python -m rates.notify site/data/rates.json --previous "$previous" \
+            --site https://chrisudf.github.io/rate-review/ \
+            --shared "$RUNNER_TEMP/shared-to-check.json" > "$RUNNER_TEMP/moves.md"
+          if [ ! -s "$RUNNER_TEMP/moves.md" ]; then
+            echo "no lender moved its variable rates together"
+            exit 0
+          fi
+          cat "$RUNNER_TEMP/moves.md" >> "$GITHUB_STEP_SUMMARY"
+          # Under the moves, what reading the lenders' reference rate pages found.
+          if [ -s "$RUNNER_TEMP/references.md" ]; then
+            printf '\n' >> "$RUNNER_TEMP/moves.md"
+            cat "$RUNNER_TEMP/references.md" >> "$RUNNER_TEMP/moves.md"
+          fi
+          title="$(python -m rates.notify site/data/rates.json --previous "$previous" --title)"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/moves.md"
+
+      # For people without a GitHub account. Does nothing until the secrets are set
+      # (SMTP_HOST, a sender, and NOTIFY_TO or NOTIFY_LIST): see "Weekly refresh" in the README.
+      - name: Email the people who asked to be told
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          NOTIFY_FROM: ${{ secrets.NOTIFY_FROM }}
+          NOTIFY_TO: ${{ secrets.NOTIFY_TO }}
+          NOTIFY_LIST: ${{ secrets.NOTIFY_LIST }}
+        run: |
+          python -m rates.mail site/data/rates.json --previous "$RUNNER_TEMP/previous.json" \
+            --site https://chrisudf.github.io/rate-review/ \
+            --shared "$RUNNER_TEMP/shared-to-check.json"
+
+      # For a Slack, WeCom or Discord channel. Does nothing until CHAT_WEBHOOKS is set.
+      - name: Post to the chat channels
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          CHAT_WEBHOOKS: ${{ secrets.CHAT_WEBHOOKS }}
+        run: |
+          python -m rates.chat site/data/rates.json --previous "$RUNNER_TEMP/previous.json" \
+            --site https://chrisudf.github.io/rate-review/ \
+            --shared "$RUNNER_TEMP/shared-to-check.json"

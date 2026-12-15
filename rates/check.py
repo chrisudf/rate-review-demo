@@ -22,6 +22,20 @@ MIN_LENDERS = 50
 KEY_LENDERS = ["CommBank", "Westpac", "NATIONAL AUSTRALIA BANK", "ANZ", "ING BANK (Australia) Ltd"]
 
 
+# What a build says about the loans. Left out: "fetchedAt", which always differs, and
+# "brands", whose fetch errors are worded differently from one run to the next.
+PUBLISHED = ("rows", "fees", "offset", "cashback", "moves", "held")
+
+
+def same_data(new: dict, previous: dict) -> bool:
+    """Whether a build has nothing to publish that the one before did not have.
+
+    Not only the rates: a lender can change a fee or a cashback offer, and a product whose
+    rates have to be held can appear, in a week when no rate moves.
+    """
+    return all(new.get(part) == previous.get(part) for part in PUBLISHED)
+
+
 def _lenders(data: dict) -> int:
     return len({row["brand"] for row in data.get("rows", [])})
 

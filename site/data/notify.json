@@ -1,0 +1,7 @@
+{
+  "about": "Where people sign up to be told when lenders move their variable rates. Every link is optional, and one left empty is not shown. \"subscribe\": the page where anyone can join the mailing list. \"unsubscribe\": where a reader leaves it (a page, or mailto: an address). \"chat\": an invitation to the chat channel. \"issues\": this repository's issues page, for people with a GitHub account. Links must start with https://. See README, \"Weekly refresh\".",
+  "subscribe": "",
+  "unsubscribe": "",
+  "chat": "",
+  "issues": ""
+}
