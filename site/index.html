@@ -19,6 +19,20 @@
     </header>
 
     <main class="wrap">
+      <details class="panel" id="panel">
+        <summary><span id="panel-count">Lender panel: all lenders</span></summary>
+        <p class="muted">
+          Tick the lenders you can write loans with. Lowest-rate tables and refinance candidates
+          then come from these lenders only. A client's current lender is always checked for a
+          repricing ask. Your choice is saved in this browser.
+        </p>
+        <div class="actions">
+          <button type="button" id="panel-all">Select all</button>
+          <button type="button" id="panel-none">Clear</button>
+        </div>
+        <div id="panel-list" class="checks"></div>
+      </details>
+
       <nav class="tabs" role="tablist">
         <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="true">Check one loan</button>
         <button role="tab" id="tab-book" aria-controls="panel-book" aria-selected="false">Scan a client book</button>
@@ -81,7 +95,7 @@
           </div>
         </section>
 
-        <h2>Lowest variable rates across all lenders</h2>
+        <h2 id="offers-title">Lowest variable rates across all lenders</h2>
         <div id="check-summary" class="summary" aria-live="polite"></div>
         <div class="table-wrap">
           <table id="offers">

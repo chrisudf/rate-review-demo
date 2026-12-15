@@ -41,6 +41,13 @@ On "Check one loan", type a lender (autocomplete knows names, CDR names and shor
 "cba") to see its cheapest variable products and its cheapest fixed rate per term for that loan.
 Lenders without usable data are still listed, marked "no rates", so a search explains the gap.
 
+### Lender panel
+
+"Lender panel" at the top of the page lists every lender with rates. Tick the ones you can write
+loans with: the lowest-rate table and the book scan's refinance candidates then come from those
+lenders only. A client's current lender is always checked for a repricing ask, on the panel or
+not. The choice is kept in the browser (`localStorage`); nothing is sent anywhere.
+
 ### Weekly refresh
 
 `.github/workflows/refresh-rates.yml` runs every Tuesday 06:00 Brisbane time (and on demand

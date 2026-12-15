@@ -109,11 +109,15 @@ export function matches(row, profile) {
 const byRate = (a, b) =>
   a.rate - b.rate || (a.comparisonRate ?? 99) - (b.comparisonRate ?? 99) || a.brand.localeCompare(b.brand);
 
-/** Cheapest matching row per lender, cheapest lender first. */
-export function bestOffers(rows, profile, { limit = 10, brand = null } = {}) {
+/**
+ * Cheapest matching row per lender, cheapest lender first.
+ * `panel` (a Set of brand names) keeps only lenders the broker can write loans with; null = all.
+ */
+export function bestOffers(rows, profile, { limit = 10, brand = null, panel = null } = {}) {
   const best = new Map();
   for (const row of rows) {
     if (brand && row.brand !== brand) continue;
+    if (panel && !panel.has(row.brand)) continue;
     if (!matches(row, profile)) continue;
     const cur = best.get(row.brand);
     if (!cur || byRate(row, cur) < 0) best.set(row.brand, row);
@@ -147,9 +151,13 @@ export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
   };
 }
 
-/** One loan against the market and against its own lender. */
-export function checkLoan(rows, loan, { limit = 10 } = {}) {
-  const offers = bestOffers(rows, loan, { limit }).map((row) => ({ row, ...savings(loan, row.rate) }));
+/**
+ * One loan against the market and against its own lender.
+ * `panel` limits the market offers; the current lender is always checked, on the panel or not,
+ * because a repricing ask needs no accreditation.
+ */
+export function checkLoan(rows, loan, { limit = 10, panel = null } = {}) {
+  const offers = bestOffers(rows, loan, { limit, panel }).map((row) => ({ row, ...savings(loan, row.rate) }));
   const lenderRow = loan.lender ? bestOffers(rows, loan, { limit: 1, brand: loan.lender })[0] : null;
   return {
     offers,
@@ -258,19 +266,23 @@ export function toLoan(rec, brandNames) {
  * Scan a book of variable-rate loans. A client is flagged when a cheaper rate exists:
  *  - "Ask lender to reprice": their own lender publishes a rate at least `threshold` lower.
  *  - "Refinance candidate":   only another lender is at least `threshold` lower.
+ * With a `panel`, refinance targets come from panel lenders only; repricing is unaffected.
  */
-export function scanBook(records, rows, brandNames, { threshold = 0.25 } = {}) {
+export function scanBook(records, rows, brandNames, { threshold = 0.25, panel = null } = {}) {
   const results = records.map((rec) => {
     const loan = toLoan(rec, brandNames);
     if (loan.error) return { loan, status: "error", note: loan.error, annual: 0 };
-    const { best, atLender } = checkLoan(rows, loan, { limit: 1 });
-    if (!best) return { loan, status: "none", note: "no matching published rate", annual: 0 };
+    const { best, atLender } = checkLoan(rows, loan, { limit: 1, panel });
+    if (!best && !atLender) {
+      const note = panel ? "no matching published rate on the panel" : "no matching published rate";
+      return { loan, status: "none", note, annual: 0 };
+    }
     let status = "ok";
-    let target = best;
+    let target = best ?? atLender;
     if (atLender && atLender.gap >= threshold - GAP_EPSILON) {
       status = "reprice";
       target = atLender;
-    } else if (best.gap >= threshold - GAP_EPSILON) {
+    } else if (best && best.gap >= threshold - GAP_EPSILON) {
       status = "refinance";
     }
     const notes = [];

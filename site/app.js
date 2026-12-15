@@ -16,6 +16,9 @@ const $ = (sel) => document.querySelector(sel);
 let DATA = null;
 let BRANDS = [];
 let lastScan = [];
+// Lenders the broker can write loans with: a Set of brand names, or null for every lender.
+let PANEL = null;
+const PANEL_KEY = "rate-review.panel";
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -59,19 +62,22 @@ function renderCheck() {
     summary.replaceChildren(el("p", {}, "Fill in rate, balance, years and LVR."));
     return;
   }
-  const { offers, best, atLender } = checkLoan(DATA.rows, loan, { limit: 12 });
+  const { offers, best, atLender } = checkLoan(DATA.rows, loan, { limit: 12, panel: PANEL });
   const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
+  const onPanel = PANEL ? " on your panel" : "";
   const parts = [];
   if (!best) {
-    parts.push(el("p", {}, "No published variable rate matches this loan."));
+    parts.push(el("p", {}, `No published variable rate${onPanel} matches this loan.`));
   } else if (best.gap <= 0) {
-    parts.push(el("p", { class: "good" }, `${pct(loan.rate)} is at or below the lowest matching published rate (${pct(best.row.rate)}).`));
+    parts.push(
+      el("p", { class: "good" }, `${pct(loan.rate)} is at or below the lowest matching published rate${onPanel} (${pct(best.row.rate)}).`),
+    );
   } else {
     parts.push(
       el(
         "p",
         { class: "headline" },
-        `Lowest matching rate: ${pct(best.row.rate)} at ${displayName(best.row.brand)} — `,
+        `Lowest matching rate${onPanel}: ${pct(best.row.rate)} at ${displayName(best.row.brand)} — `,
         el("strong", {}, `${pct(best.gap)} lower`),
         `, about ${money.format(best.monthly)}/month or ${money.format(best.annual)}/year.`,
       ),
@@ -143,17 +149,21 @@ function renderLender() {
     parts.push(
       el("p", { class: "headline" }, `Best variable rate at ${name}: `, el("strong", {}, pct(best.rate)), ` (${best.product})`),
     );
-    const market = checkLoan(DATA.rows, loan, { limit: 1 }).best.row;
-    const above = best.rate - market.rate;
-    parts.push(
-      el(
-        "p",
-        { class: "muted" },
-        above < 0.005
-          ? "That is the lowest matching variable rate of any lender here."
-          : `${pct(above)} above the lowest matching rate, ${pct(market.rate)} at ${displayName(market.brand)}.`,
-      ),
-    );
+    // An empty panel, or one whose lenders publish nothing for this loan, has no rate to compare with.
+    const market = checkLoan(DATA.rows, loan, { limit: 1, panel: PANEL }).best?.row;
+    if (market) {
+      const above = best.rate - market.rate;
+      const scope = PANEL ? "on your panel" : "here";
+      parts.push(
+        el(
+          "p",
+          { class: "muted" },
+          above < 0.005
+            ? `That is at or below the lowest matching variable rate of any lender ${scope}.`
+            : `${pct(above)} above the lowest matching rate${PANEL ? " on your panel" : ""}, ${pct(market.rate)} at ${displayName(market.brand)}.`,
+        ),
+      );
+    }
   } else {
     parts.push(el("p", {}, `${name} publishes no variable rate that matches this loan; fixed rates are below.`));
   }
@@ -261,6 +271,65 @@ function wireLenderSearch() {
   });
 }
 
+// ---------- lender panel ----------
+
+function loadPanel() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PANEL_KEY));
+    // Lenders that have left the data are dropped; an unreadable value means every lender.
+    return Array.isArray(saved) ? new Set(saved.filter((b) => BRANDS.includes(b))) : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePanel() {
+  try {
+    if (PANEL) localStorage.setItem(PANEL_KEY, JSON.stringify([...PANEL]));
+    else localStorage.removeItem(PANEL_KEY);
+  } catch {
+    // Private browsing or blocked storage: the panel still works until the page is closed.
+  }
+}
+
+function renderPanelCount() {
+  $("#panel-count").textContent = PANEL
+    ? `Lender panel: ${PANEL.size} of ${BRANDS.length} lenders`
+    : `Lender panel: all ${BRANDS.length} lenders`;
+  $("#offers-title").textContent = PANEL
+    ? `Lowest variable rates on your panel (${PANEL.size} of ${BRANDS.length} lenders)`
+    : "Lowest variable rates across all lenders";
+}
+
+function setPanel(brands) {
+  // Every lender ticked is stored as "no panel", so lenders added to the data later are included.
+  PANEL = brands.length === BRANDS.length ? null : new Set(brands);
+  savePanel();
+  renderPanelCount();
+  renderCheck();
+  renderLender();
+  if (lastRecords) renderBook(lastRecords);
+}
+
+function wirePanel() {
+  const list = $("#panel-list");
+  const boxes = BRANDS.map((brand) => {
+    const box = el("input", { type: "checkbox", value: brand });
+    box.checked = !PANEL || PANEL.has(brand);
+    list.append(el("label", {}, box, displayName(brand)));
+    return box;
+  });
+  const ticked = () => boxes.filter((b) => b.checked).map((b) => b.value);
+  list.addEventListener("change", () => setPanel(ticked()));
+  const setAll = (on) => {
+    for (const b of boxes) b.checked = on;
+    setPanel(ticked());
+  };
+  $("#panel-all").addEventListener("click", () => setAll(true));
+  $("#panel-none").addEventListener("click", () => setAll(false));
+  renderPanelCount();
+}
+
 // ---------- client book ----------
 
 const STATUS = {
@@ -273,7 +342,7 @@ const STATUS = {
 
 function renderBook(records) {
   const threshold = parseFloat($("#threshold").value) || 0;
-  lastScan = scanBook(records, DATA.rows, BRANDS, { threshold });
+  lastScan = scanBook(records, DATA.rows, BRANDS, { threshold, panel: PANEL });
   const body = $("#book tbody");
   body.replaceChildren();
   for (const r of lastScan) {
@@ -302,7 +371,7 @@ function renderBook(records) {
     el(
       "p",
       { class: "headline" },
-      `${flagged.length} of ${lastScan.length} clients pay at least ${threshold.toFixed(2)}% more than a published rate`,
+      `${flagged.length} of ${lastScan.length} clients pay at least ${threshold.toFixed(2)}% more than a published rate${PANEL ? " at their lender or on your panel" : ""}`,
       flagged.length ? ` — ${money.format(total)}/year in total. ${reprice} can start with a repricing request to their current lender.` : ".",
     ),
     errors ? el("p", { class: "muted" }, `${errors} row(s) need fixing; see "Fix row".`) : "",
@@ -383,6 +452,8 @@ async function init() {
   withoutRates.sort((a, b) => displayName(a).localeCompare(displayName(b)));
   ALL_LENDERS = [...BRANDS, ...withoutRates];
   wireLenderSearch();
+  PANEL = loadPanel();
+  wirePanel();
 
   $("#loan-form").addEventListener("input", () => {
     renderCheck();

@@ -210,3 +210,43 @@ test("scanBook flags reprice before refinance and sorts by saving", () => {
   assert.equal(out[1].target.row.brand, "Cheap Bank");
   assert.equal(out[2].annual, 0);
 });
+
+test("a panel limits market offers but never the current lender", () => {
+  const rows = [
+    row({ brand: "Westpac", rate: 6.6 }),
+    row({ brand: "Tiny Mutual", rate: 6.0 }),
+    row({ brand: "Panel Bank", rate: 6.3 }),
+  ];
+  const loan = { ...profile, rate: 7.0, years: 25, lender: "Westpac" };
+  const panel = new Set(["Panel Bank"]);
+  assert.deepEqual(bestOffers(rows, profile, { panel }).map((r) => r.brand), ["Panel Bank"]);
+  const res = checkLoan(rows, loan, { panel });
+  assert.deepEqual(res.offers.map((o) => o.row.brand), ["Panel Bank"]);
+  assert.equal(res.atLender.row.brand, "Westpac"); // not on the panel, still checked
+  assert.equal(checkLoan(rows, loan).best.row.brand, "Tiny Mutual");
+  assert.equal(checkLoan(rows, loan, { panel: new Set() }).best, null);
+});
+
+test("scanBook takes refinance targets from the panel only", () => {
+  const rows = [
+    row({ brand: "Westpac", rate: 6.9 }),
+    row({ brand: "Tiny Mutual", rate: 6.0 }),
+    row({ brand: "Panel Bank", rate: 6.3 }),
+  ];
+  const brands = ["Westpac", "Tiny Mutual", "Panel Bank"];
+  const base = { lender: "Westpac", balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const book = [{ ...base, client: "a", rate: "7.0" }];
+  assert.equal(scanBook(book, rows, brands)[0].target.row.brand, "Tiny Mutual");
+  const [onPanel] = scanBook(book, rows, brands, { panel: new Set(["Panel Bank"]) });
+  assert.equal(onPanel.status, "refinance");
+  assert.equal(onPanel.target.row.brand, "Panel Bank");
+  // No panel lender matches: the current lender still decides between reprice and OK.
+  const [empty] = scanBook(book, rows, brands, { panel: new Set() });
+  assert.equal(empty.status, "ok");
+  const [reprice] = scanBook([{ ...base, client: "b", rate: "7.4" }], rows, brands, { panel: new Set() });
+  assert.equal(reprice.status, "reprice");
+  // Lender unknown and nothing on the panel: say so rather than "OK".
+  const [none] = scanBook([{ ...base, client: "c", lender: "", rate: "7.4" }], rows, brands, { panel: new Set() });
+  assert.equal(none.status, "none");
+  assert.match(none.note, /panel/);
+});
