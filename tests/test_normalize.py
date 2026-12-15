@@ -5,6 +5,7 @@ from rates.normalize import (
     cashback_direct_only,
     cashback_purpose,
     cashback_repayable,
+    cashback_settle,
     cashback_tiers,
     cashback_until,
     duration_months,
@@ -415,7 +416,8 @@ class CashbackClosingTest(unittest.TestCase):
 
     def test_closing_date(self):
         self.assertEqual(cashback_until(self.BOQ), "2027-02-28")
-        self.assertEqual(cashback_until("Offer ends 30 June 2027. Settle by 30th Sep 2027."), "2027-09-30")
+        self.assertEqual(cashback_until("Offer ends 30 June 2027. Settle by 30th Sep 2027."), "2027-06-30")
+        self.assertIsNone(cashback_until("Loans must settle before 30 April 2027."))  # not an application date
         self.assertEqual(cashback_until("Apply before 1 March, 2027"), "2027-03-01")
         self.assertIsNone(cashback_until("Available from 1 July 2026 for eligible loans."))  # a start, not an end
         self.assertIsNone(cashback_until("Offered by the bank since 1 July 2026."))
@@ -425,7 +427,9 @@ class CashbackClosingTest(unittest.TestCase):
     def test_closed_offers_are_left_out_and_open_ones_carry_the_date(self):
         boq, plain = cashback("2000", self.BOQ), cashback("1500", "$1,500 cashback for loans of $300,000 or more.")
         live = product_cashback(product(features=[boq, plain]), "2026-12-15")
-        self.assertEqual(live["tiers"], [{"amount": 1500, "minLoan": 300000}, {"amount": 2000, "until": "2027-02-28"}])
+        self.assertEqual(
+            live["tiers"], [{"amount": 1500, "minLoan": 300000}, {"amount": 2000, "until": "2027-02-28", "settle": {"days": 120}}]
+        )
         self.assertEqual(product_cashback(product(features=[boq]), "2027-02-28")["max"], 2000)  # the last day counts
         closed = product_cashback(product(features=[boq, plain]), "2027-03-01")
         self.assertEqual((closed["min"], closed["max"], closed["tiers"]), (1500, 1500, [{"amount": 1500, "minLoan": 300000}]))
@@ -464,6 +468,40 @@ class CashbackRepayableTest(unittest.TestCase):
                 {"amount": 2000, "minLoan": 250000, "maxLoan": 499999, "maxLvr": 80, "repay": {"months": 12, "share": 0.5}},
             ],
         )
+
+
+class CashbackSettleTest(unittest.TestCase):
+    BOQ = (
+        "The $2000 BOQ Classic Refinance Cashback offer is being extended for applications submitted on or after Friday, "
+        "28 August 2026 until the new application deadline of Sunday, 28 February 2027, and must settle within 120 days "
+        "of the loan application date."
+    )
+
+    def test_how_soon_the_loan_must_settle(self):
+        self.assertEqual(cashback_settle(self.BOQ), {"days": 120})
+        self.assertEqual(cashback_settle("Drawdown within 180 days of applying, bonus paid after settlement."), {"days": 180})
+        self.assertEqual(cashback_settle("Loan must be funded within 3 months of approval."), {"days": 90})
+        self.assertEqual(cashback_settle("Apply by 28 February 2027 and settle by 30 April 2027."), {"by": "2027-04-30"})
+        self.assertEqual(
+            cashback_settle("Settle within 90 days. Settlement must occur on or before 31st May 2027."), {"days": 90, "by": "2027-05-31"}
+        )
+        # When the cashback is paid, or how long the loan must stay, is not when it must settle.
+        self.assertIsNone(cashback_settle("After settlement, the cashback is paid within 60 days."))
+        self.assertIsNone(cashback_settle("Cashback will be paid within 60 days of settlement."))
+        self.assertIsNone(cashback_settle("50% of the cashback is repayable if the loan is discharged within 12 months of the settlement date."))
+        self.assertIsNone(cashback_settle(""))
+
+    def test_tiers_carry_it_and_a_passed_date_drops_the_offer(self):
+        got = product_cashback(product(features=[cashback("2000", self.BOQ)]), on="2026-12-15")
+        self.assertEqual(got["tiers"], [{"amount": 2000, "until": "2027-02-28", "settle": {"days": 120}}])
+        dated = product(features=[cashback("2000", "$2,000 cashback. Apply by 28 February 2027 and settle by 30 April 2027.")])
+        self.assertEqual(
+            product_cashback(dated, on="2027-02-01")["tiers"], [{"amount": 2000, "until": "2027-02-28", "settle": {"by": "2027-04-30"}}]
+        )
+        self.assertIsNone(product_cashback(dated, on="2027-03-15"))  # applications have closed
+        late = product(features=[cashback("2000", "$2,000 cashback. Loans must settle by 30 April 2027.")])
+        self.assertEqual(product_cashback(late, on="2027-04-30")["tiers"], [{"amount": 2000, "settle": {"by": "2027-04-30"}}])
+        self.assertIsNone(product_cashback(late, on="2027-05-01"))
 
 
 class BuildTest(unittest.TestCase):

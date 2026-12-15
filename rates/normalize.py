@@ -404,21 +404,55 @@ def cashback_tiers(text: str, values: list[float]) -> list[dict]:
 _MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 # "until the new application deadline of Sunday, 28 February 2027", "offer ends 30 June 2027".
 # A bare "by" or "from" is left out: it as often introduces the day an offer starts.
+_DATE = r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTH_NAMES) + r")[a-z]*\.?,?\s+(\d{4})\b"
 _CLOSING = re.compile(
-    r"\b(?:until|deadline|clos(?:es|ing)|ends?|expir(?:es|y)|before|no later than|(?:appl(?:y|ied)|submit(?:ted)?|settled?) by)\b"
-    r"[^.;]{0,60}?\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTH_NAMES) + r")[a-z]*\.?,?\s+(\d{4})\b",
+    r"\b(?:until|deadline|clos(?:es|ing)|ends?|expir(?:es|y)|before|no later than|(?:appl(?:y|ied)|submit(?:ted)?) by)\b"
+    r"[^.;]{0,60}?" + _DATE,
     re.IGNORECASE,
 )
+# The loan settling, as opposed to the application going in or the cashback being paid.
+_SETTLES = r"\b(?:settle[sd]?|settlement|draw(?:n|s)? ?down|drawdown|fund(?:ed|s)?)\b"
+_NOT_PAID = r"(?:(?!\b(?:paid|pay|payment|credited|deposited|received?)\b)[^.;])"
+# "settle by 30 April 2027", "settlement must occur on or before 30 April 2027"
+_SETTLE_BY = re.compile(_SETTLES + _NOT_PAID + r"{0,40}?\b(?:by|before|no later than)\b[^.;]{0,20}?" + _DATE, re.IGNORECASE)
+# "must settle within 120 days of the loan application date", "drawdown within 180 days of applying"
+_SETTLE_WITHIN = re.compile(_SETTLES + _NOT_PAID + r"{0,40}?\bwithin (\d{1,3}) (day|week|month)", re.IGNORECASE)
+
+
+def _iso(hit, at: int) -> str | None:
+    day, month, year = int(hit.group(at)), _MONTH_NAMES.index(hit.group(at + 1).lower()) + 1, int(hit.group(at + 2))
+    return f"{year:04d}-{month:02d}-{day:02d}" if 1 <= day <= 31 and 2000 <= year <= 2100 else None
 
 
 def cashback_until(text: str) -> str | None:
-    """The last day an offer's wording gives for it, as "2027-02-28", or None."""
+    """The last day an offer's wording gives for applying, as "2027-02-28", or None.
+
+    A date the loan has to settle by is not one: cashback_settle reads those.
+    """
+    settling = [hit.span() for hit in _SETTLE_BY.finditer(text or "")]
     days = []
     for hit in _CLOSING.finditer(text or ""):
-        day, month, year = int(hit.group(1)), _MONTH_NAMES.index(hit.group(2).lower()) + 1, int(hit.group(3))
-        if 1 <= day <= 31 and 2000 <= year <= 2100:
-            days.append(f"{year:04d}-{month:02d}-{day:02d}")
+        if any(start <= hit.start() < end for start, end in settling):
+            continue
+        if day := _iso(hit, 1):
+            days.append(day)
     return max(days) if days else None
+
+
+def cashback_settle(text: str) -> dict | None:
+    """When the loan has to settle to earn the cashback: {"days": 120}, {"by": "2027-04-30"}, both, or None.
+
+    "days" counts from the application; "by" is a fixed last day.
+    """
+    out = {}
+    if hit := _SETTLE_WITHIN.search(text or ""):
+        days = int(hit.group(1)) * {"day": 1, "week": 7, "month": 30}[hit.group(2).lower()]
+        if days > 0:
+            out["days"] = days
+    by = [day for hit in _SETTLE_BY.finditer(text or "") if (day := _iso(hit, 1))]
+    if by:
+        out["by"] = max(by)
+    return out or None
 
 
 _WITHIN = r"\bwithin (?:the first )?(\d{1,2}) (month|year)"
@@ -455,7 +489,8 @@ def product_cashback(product: dict, on: str | None = None) -> dict | None:
     """Cashback offers a refinancing borrower might get, or None.
 
     {"min": dollars, "max": dollars, "info": [the bank's conditions, ...], "open": {...} | None,
-     "tiers": [{"amount", "minLoan"?, "maxLoan"?, "maxLvr"?, "direct"?, "until"?, "repay"?}, ...]}.
+     "tiers": [{"amount", "minLoan"?, "maxLoan"?, "maxLvr"?, "direct"?, "until"?, "repay"?, "settle"?}, ...]}.
+    "settle" is cashback_settle's reading: how soon the loan has to settle to earn the offer.
     "repay" is cashback_repayable's reading of the offer: what goes back if the loan leaves early.
     `on` is the day the data was fetched ("2026-12-15"): an offer whose wording gives a closing
     date before it is left out. A later closing date stays on the offer's tiers as "until".
@@ -484,6 +519,9 @@ def product_cashback(product: dict, on: str | None = None) -> dict | None:
             continue
         direct = cashback_direct_only(text)
         repay = cashback_repayable(text)
+        settle = cashback_settle(text)
+        if on and settle and settle.get("by", on) < on:
+            continue
         offer_tiers = cashback_tiers(text, values)
         values += [tier["amount"] for tier in offer_tiers]
         amounts += values
@@ -496,6 +534,8 @@ def product_cashback(product: dict, on: str | None = None) -> dict | None:
                 tier["until"] = until
             if repay:
                 tier["repay"] = repay
+            if settle:
+                tier["settle"] = settle
             # Two amounts published for the same loans (seen: $2,000 and $3,000 both "from
             # $250,000 to $499,999"): one is a typo, so count the lower.
             limits = tuple(tier.get(k) for k in ("minLoan", "maxLoan", "maxLvr", "direct"))

@@ -194,6 +194,12 @@ costs to move:
   An offer whose wording gives a closing date ("until the application deadline of 28
   February 2027") is dropped from the data once that day has passed, shows "closes 28 Feb
   2027" until then, and stops counting on the page the day after even if the data is older.
+  Where the wording says how soon the loan has to settle ("must settle within 120 days of
+  the loan application date", "settle by 30 April 2027"), the table says so, and an offer
+  whose settle-by date has passed is dropped like a closed one. For a fixed rate about to
+  end, the move settles when the term ends: a cashback that has to settle before that (the
+  last day to apply plus the days allowed, or the settle-by date) is not counted, and the
+  note says which day it missed.
   Where the wording says the cashback goes back if the loan leaves early ("50% of the
   cashback is repayable if the loan is discharged within 12 months"), the table and the
   book's note say so. The sums do not change: the tool cannot know when a client will move

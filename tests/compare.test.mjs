@@ -14,6 +14,7 @@ import {
   feeKey,
   impliedRevertRate,
   isoDay,
+  lastSettlement,
   lenderDeals,
   lenderGroup,
   mapColumns,
@@ -32,6 +33,7 @@ import {
   rollRate,
   sameGroup,
   scanBook,
+  settleText,
   suggestLenders,
   termLabel,
   tierClosed,
@@ -1047,4 +1049,47 @@ test("a revert rate from the client's contract replaces the estimate", () => {
   const mapping = mapColumns(Object.keys(exported));
   assert.equal(mapping.revert_rate, "rollover_rate");
   assert.equal(mapping.rate, "interest_rate");
+});
+
+test("a cashback that has to settle in time is not counted for a move that settles later", () => {
+  assert.equal(settleText({ days: 120 }), "must settle within 120 days of applying");
+  assert.equal(settleText({ by: "2027-04-30" }), "must settle by 2027-04-30");
+  assert.equal(settleText({ days: 90, by: "2027-05-31" }), "must settle within 90 days of applying and by 2027-05-31");
+
+  const windowed = { amount: 2000, until: "2027-02-28", settle: { days: 120 } };
+  const dated = { amount: 2000, settle: { by: "2027-04-30" } };
+  assert.equal(lastSettlement(windowed), parseDate("2027-02-28") + 120); // 28 June 2027
+  assert.equal(isoDay(lastSettlement(windowed)), "2027-06-28");
+  assert.equal(lastSettlement(dated), parseDate("2027-04-30"));
+  assert.equal(lastSettlement({ amount: 2000, settle: { days: 120 } }), null); // apply any time, so no last day
+  assert.equal(lastSettlement({ amount: 2000, until: "2027-02-28" }), null);
+  assert.equal(lastSettlement({ amount: 2000, until: "2027-02-28", settle: { days: 120, by: "2027-05-31" } }), parseDate("2027-05-31"));
+  assert.ok(!tierClosed(dated, new Date(2027, 3, 30)));
+  assert.ok(tierClosed(dated, new Date(2027, 4, 1)));
+
+  const offer = { min: 2000, max: 2000, info: [], open: { min: 2000, max: 2000 }, tiers: [windowed] };
+  const loan = { ...profile, rate: 7.0, years: 25, balance: 500000 };
+  const today = new Date(2027, 0, 15);
+  assert.equal(cashbackAmount(offer, "broker", loan, today), 2000);
+  assert.equal(cashbackAmount(offer, "broker", loan, today, parseDate("2027-06-28")), 2000);
+  assert.equal(cashbackAmount(offer, "broker", loan, today, parseDate("2027-06-29")), 0);
+
+  // The book: a fixed rate ending inside the window moves when it ends.
+  const rows = [row({ brand: "Other", productId: "o", rate: 6.2 })];
+  const cashback = { [feeKey(rows[0])]: offer };
+  const base = { client: "a", lender: "", balance: "500000", rate: "5.9", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const scan = (fixed_until, options = {}) =>
+    scanBook([{ ...base, fixed_until, revert_rate: "7.4" }], rows, ["Other"], { cashback, today, switchCost: 800, fixedWindowDays: 200, ...options })[0];
+  const inTime = scan("2027-06-20");
+  assert.equal(inTime.status, "expiring");
+  assert.equal(inTime.target.net.cashback, 2000);
+  assert.doesNotMatch(inTime.note, /must settle/);
+  const tooLate = scan("2027-07-10");
+  assert.equal(tooLate.status, "expiring");
+  assert.equal(tooLate.target.net.cashback, 0);
+  assert.match(tooLate.note, /cashback at Other not counted: it must settle by 2027-06-28, before the fixed term ends/);
+  // Cashbacks not counted at all: nothing to say.
+  assert.doesNotMatch(scan("2027-07-10", { cashback: null }).note, /must settle/);
+  // A variable loan moves now.
+  assert.equal(scanBook([{ ...base, rate: "7" }], rows, ["Other"], { cashback, today })[0].target.net.cashback, 2000);
 });

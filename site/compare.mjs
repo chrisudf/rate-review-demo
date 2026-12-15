@@ -225,15 +225,40 @@ export function sameGroup(a, b) {
   return a === b || (lenderGroup(a) != null && lenderGroup(a) === lenderGroup(b));
 }
 
-export const tierClosed = (tier, today) => Boolean(today && tier.until && parseDate(tier.until) < dayOf(today));
+/**
+ * The last day (a day number) a loan can settle and still earn a tier, or null for no limit:
+ * the tier's own settle-by date, or the last day to apply plus the days allowed from there.
+ */
+export function lastSettlement(tier) {
+  const settle = tier.settle;
+  if (!settle) return null;
+  const days = [];
+  if (settle.by) days.push(parseDate(settle.by));
+  if (settle.days && tier.until) days.push(parseDate(tier.until) + settle.days);
+  return days.length ? Math.min(...days) : null;
+}
+
+/** A tier's `settle` ({days?, by?}) in words: "must settle within 120 days of applying". */
+export function settleText(settle) {
+  const parts = [];
+  if (settle.days) parts.push(`within ${settle.days} days of applying`);
+  if (settle.by) parts.push(`by ${settle.by}`);
+  return `must settle ${parts.join(" and ")}`;
+}
+
+/** True once a tier can no longer be had: applications have closed, or its settle-by date has gone. */
+export const tierClosed = (tier, today) =>
+  Boolean(today && ((tier.until && parseDate(tier.until) < dayOf(today)) || (tier.settle?.by && parseDate(tier.settle.by) < dayOf(today))));
 
 /**
  * The tier of a product's cashback offer that a loan ({balance, lvr}) gets, or null: the
  * largest one it fits by size and LVR, for the `channel` it would be lodged through (see
  * cashbackAmount). An unknown LVR passes every LVR limit. With `today`, tiers whose offer has
- * closed are left out. Null too when the offer has no tiers or there is no loan to place.
+ * closed are left out. With `settleOn` (a day number: when the move would settle, for a loan
+ * that waits for its fixed term to end), so are tiers that have to settle sooner. Null too
+ * when the offer has no tiers or there is no loan to place.
  */
-export function cashbackTier(offer, channel = "direct", loan = null, today = null) {
+export function cashbackTier(offer, channel = "direct", loan = null, today = null, settleOn = null) {
   if (!offer?.tiers || !loan || !(loan.balance > 0)) return null;
   const lvrKnown = loan.lvr != null && !Number.isNaN(loan.lvr);
   let best = null;
@@ -243,6 +268,7 @@ export function cashbackTier(offer, channel = "direct", loan = null, today = nul
     if (tier.maxLoan != null && loan.balance > tier.maxLoan) continue;
     if (tier.maxLvr != null && lvrKnown && loan.lvr > tier.maxLvr) continue;
     if (tierClosed(tier, today)) continue;
+    if (settleOn != null && lastSettlement(tier) != null && lastSettlement(tier) < settleOn) continue;
     if (!best || tier.amount > best.amount) best = tier;
   }
   return best;
@@ -265,9 +291,9 @@ export function repayText(repay) {
  * and nothing when it gets none. Without tiers (data built before they were read) or without
  * a loan, it is the low end of the offer, because which tier applies cannot be told.
  */
-export function cashbackAmount(offer, channel = "direct", loan = null, today = null) {
+export function cashbackAmount(offer, channel = "direct", loan = null, today = null, settleOn = null) {
   if (!offer) return 0;
-  if (offer.tiers && loan && loan.balance > 0) return cashbackTier(offer, channel, loan, today)?.amount ?? 0;
+  if (offer.tiers && loan && loan.balance > 0) return cashbackTier(offer, channel, loan, today, settleOn)?.amount ?? 0;
   if (channel === "broker" && "open" in offer) return offer.open?.min ?? 0;
   return offer.min;
 }
@@ -277,9 +303,10 @@ export function checkLoan(
   loan,
   {
     limit = 10, panel = null, fees = null, switchCost = 0, cashback = null, cashbackChannel = "direct", breakCost = 0,
-    today = new Date(),
+    today = new Date(), settleOn = null,
   } = {},
 ) {
+  // `settleOn` is the day the move would settle when that is not now (see cashbackTier).
   // `fees` is the data's fee map; `loan.annualFee` is what the loan costs to keep today.
   // `cashback` is the data's cashback map when offers are to be counted (see cashbackAmount).
   const offer = (row) => {
@@ -290,11 +317,11 @@ export function checkLoan(
       switchCost,
       currentAnnualFee: loan.annualFee || 0,
       sameLender: row.brand === loan.lender,
-      cashback: group ? 0 : cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan, today),
+      cashback: group ? 0 : cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan, today, settleOn),
       breakCost,
     });
     // What the counted cashback's conditions take back if the loan leaves early, or null.
-    const repay = net.cashback > 0 ? (cashbackTier(cashback[feeKey(row)], cashbackChannel, loan, today)?.repay ?? null) : null;
+    const repay = net.cashback > 0 ? (cashbackTier(cashback[feeKey(row)], cashbackChannel, loan, today, settleOn)?.repay ?? null) : null;
     return { row, ...gross, net, repay, group };
   };
   const offers = bestOffers(rows, loan, { limit, panel }).map(offer);
@@ -827,8 +854,11 @@ export function scanBook(
     // A fixed term with longer to run than the window: leaving means paying a break cost.
     const monthsLeft = daysLeft != null && daysLeft > fixedWindowDays ? daysLeft / DAYS_PER_MONTH : null;
     const breaking = monthsLeft == null ? null : estimateBreakCost(rows, loan, monthsLeft);
+    // A fixed rate ending inside the window is moved when it ends, not today.
+    const settleOn = daysLeft != null && daysLeft >= 0 && monthsLeft == null ? loan.fixedUntil : null;
     const { best, atLender } = checkLoan(rows, loan, {
       limit: 1,
+      settleOn,
       panel,
       fees,
       switchCost,
@@ -890,7 +920,7 @@ export function scanBook(
       // What matters at rollover is the rate the loan lands on, not the fixed rate it leaves.
       const revert = rollRate(rows, loan, fees);
       const rolled = revert
-        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel, today })
+        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel, today, settleOn })
         : { best, atLender };
       const target = rolled.atLender ?? rolled.best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
@@ -907,6 +937,11 @@ export function scanBook(
       }
       if (!target) notes.push(noMatch);
       if (unknownLender) notes.push(unknownLender);
+      // A cashback that would count today but has to settle before the fixed term ends.
+      const late = target && !target.group ? cashbackTier(cashback?.[feeKey(target.row)], cashbackChannel, loan, today) : null;
+      if (late && target.row.brand !== loan.lender && lastSettlement(late) != null && lastSettlement(late) < settleOn) {
+        notes.push(`cashback at ${displayName(target.row.brand)} not counted: it must settle by ${isoDay(lastSettlement(late))}, before the fixed term ends`);
+      }
       // Rolling over with the same lender is safe; the only target being another lender is not.
       const clawback = inClawback && !rolled.atLender && Boolean(rolled.best);
       if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);
