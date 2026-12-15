@@ -50,6 +50,11 @@
           <label class="inline">Investment IO <input type="number" id="reference-INV_IO" step="0.01" min="1" max="20" /></label>
           <button type="button" id="reference-save">Save</button>
         </div>
+        <div class="actions">
+          <button type="button" id="reference-export" disabled>Export my rates</button>
+          <label class="button">Import a file<input type="file" id="reference-import" accept=".json,application/json" hidden /></label>
+          <span class="muted" id="reference-status" role="status"></span>
+        </div>
         <table id="references-table" hidden>
           <thead>
             <tr>

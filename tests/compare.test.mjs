@@ -14,8 +14,10 @@ import {
   dayOf,
   estimateBreakCost,
   estimateRevertRate,
+  exportReferences,
   feeKey,
   impliedRevertRate,
+  importReferences,
   isoDay,
   lastSettlement,
   lenderDeals,
@@ -1399,4 +1401,41 @@ test("an old reference rate is still used, and flagged", () => {
   assert.equal(scanBook([margin], rows, ["Westpac"], { today, references: table("2026-10-01") })[0].revert.low, 7.57);
   // A reference rate written on the row has no date to go stale.
   assert.doesNotMatch(note({ references: table("2026-10-01") }, { ...margin, revert_rate: "8.77 less 1.20" }), /check it is current/);
+});
+
+test("the reference rate table can be exported and read back", () => {
+  const own = {
+    Westpac: { OO_PI: 8.77, INV_IO: 9.6, updated: "2026-12-15" },
+    "NATIONAL AUSTRALIA BANK": { OO_PI: 8.5, updated: null },
+  };
+  const text = exportReferences(own);
+  assert.ok(text.endsWith("}\n"));
+  const file = JSON.parse(text);
+  assert.deepEqual(file.lenders, own);
+  assert.match(file.about, /reference-rates\.json/);
+  assert.deepEqual(importReferences(text, BRANDS), { table: own, unknown: [], dropped: [] });
+  assert.deepEqual(JSON.parse(exportReferences({})).lenders, {});
+
+  // Written by hand: names as typed, a lender the data does not have, an entry with nothing usable.
+  const written = JSON.stringify({
+    lenders: {
+      NAB: { OO_PI: 8.5, updated: "2026-12-01" },
+      "Commonwealth Bank": { INV_PI: 9.1, updated: "2026-12-01", source: "https://example.com/cba" },
+      "Some Credit Union": { OO_PI: 8.2, updated: "2026-12-01" },
+      Westpac: { OO_PI: "8.77" },
+    },
+  });
+  assert.deepEqual(importReferences(written, BRANDS), {
+    table: {
+      "NATIONAL AUSTRALIA BANK": { OO_PI: 8.5, updated: "2026-12-01" },
+      CommBank: { INV_PI: 9.1, updated: "2026-12-01", source: "https://example.com/cba" },
+    },
+    unknown: ["Some Credit Union"],
+    dropped: ["Westpac"],
+  });
+  // A bare table, without the "lenders" wrapper.
+  assert.deepEqual(importReferences('{"ANZ": {"OO_IO": 9.3, "updated": "2026-12-01"}}', BRANDS).table, { ANZ: { OO_IO: 9.3, updated: "2026-12-01" } });
+  assert.deepEqual(importReferences("[]", BRANDS), { table: {}, unknown: [], dropped: [] });
+  assert.deepEqual(importReferences('{"lenders": null}', BRANDS), { table: {}, unknown: [], dropped: [] });
+  assert.throws(() => importReferences("lender,OO_PI\nNAB,8.5", BRANDS), SyntaxError);
 });

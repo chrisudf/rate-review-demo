@@ -129,6 +129,14 @@ are two tables, and your own wins for the same lender and kind of loan:
   `YYYY-MM-DD` or a key they do not know; the weekly refresh does not touch the file and
   publishes it with the rest of `site/`. A note that used it says "shared reference rate of
   2026-12-15".
+
+"Export my rates" downloads your own table as `reference-rates.json`, in the same shape as
+the shared file, and "Import a file" reads one back: on another computer, from a colleague,
+or the shared file itself. A lender in the file replaces the same lender in your table and
+the others stay; dates come across as they are, so an old entry is still flagged. Lender
+names are matched as in a client book ("NAB", "Commonwealth Bank"), and the page says which
+names it could not place. An exported file can be put in the repository as
+`site/data/reference-rates.json` to share it with everyone.
  A reference rate moves with every rate change, so each entry
 carries the day it was entered and the note repeats it ("reference rate listed
 2026-12-15"). An entry more than 60 days old, or with no date, is still used but flagged:

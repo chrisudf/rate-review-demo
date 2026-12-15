@@ -648,6 +648,37 @@ export function cleanReferences(value) {
   return out;
 }
 
+/**
+ * A table as the text of a file, in the shape of site/data/reference-rates.json: it can be
+ * read back by importReferences on another computer, or put in the repository as that file.
+ */
+export function exportReferences(table) {
+  const about = "Lenders' reference rates exported from Rate Review. Same shape as site/data/reference-rates.json.";
+  return `${JSON.stringify({ about, lenders: cleanReferences(table) }, null, 2)}\n`;
+}
+
+/**
+ * Read a file of reference rates: exportReferences's text, the shared file, or a bare table.
+ * Returns {table, unknown, dropped}: lender names are resolved as they would be in a book
+ * ("NAB", "Commonwealth Bank"), names that match no lender in `brandNames` go to `unknown`,
+ * and entries with no usable rate to `dropped`. Throws on text that is not JSON.
+ */
+export function importReferences(text, brandNames) {
+  const parsed = JSON.parse(text);
+  const plain = (v) => v && typeof v === "object" && !Array.isArray(v);
+  const lenders = plain(parsed) && "lenders" in parsed ? parsed.lenders : parsed;
+  const cleaned = cleanReferences(lenders);
+  const table = {};
+  const unknown = [];
+  for (const [name, entry] of Object.entries(cleaned)) {
+    const brand = brandNames.includes(name) ? name : resolveLender(name, brandNames);
+    if (brand) table[brand] = entry;
+    else unknown.push(name);
+  }
+  const dropped = plain(lenders) ? Object.keys(lenders).filter((name) => !(name in cleaned)) : [];
+  return { table, unknown, dropped };
+}
+
 /** What cleanReferences would drop from a hand-written table, one line each; empty when it is fine. */
 export function referenceProblems(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return ['"lenders" is not an object'];

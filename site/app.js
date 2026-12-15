@@ -9,7 +9,9 @@ import {
   contractRevert,
   dayOf,
   displayName,
+  exportReferences,
   feeKey,
+  importReferences,
   isoDay,
   lenderDeals,
   mapColumns,
@@ -620,6 +622,7 @@ function renderReferences() {
   $("#references-count").textContent =
     `Reference rates: ${entered}${shared.length ? `, ${shared.length} from the shared file` : ""}${old ? `, ${old} to check` : ""}`;
   $("#references-table").hidden = !brands.length && !shared.length;
+  $("#reference-export").disabled = !brands.length;
   const line = (brand, entry, last) =>
     el(
       "tr",
@@ -660,7 +663,35 @@ function wireReferences() {
     if (lastRecords) renderBook(lastRecords);
   };
   select.addEventListener("change", fill);
+  const status = (text) => {
+    $("#reference-status").textContent = text;
+  };
+  // The user's own entries, in the shared file's shape: for another computer, or for the repository.
+  $("#reference-export").addEventListener("click", () => download("reference-rates.json", exportReferences(REFERENCES), "application/json"));
+  $("#reference-import").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = ""; // so choosing the same file again reads it again
+    if (!file) return;
+    let read;
+    try {
+      read = importReferences(await file.text(), BRANDS);
+    } catch {
+      status(`${file.name} could not be read: it is not a reference rates file.`);
+      return;
+    }
+    // A lender in the file replaces the same lender here; the others stay.
+    const names = Object.keys(read.table);
+    Object.assign(REFERENCES, read.table);
+    fill();
+    changed();
+    status(
+      `Imported ${names.length} lender${names.length === 1 ? "" : "s"}.` +
+        (read.unknown.length ? ` Not in the data, left out: ${read.unknown.join(", ")}.` : "") +
+        (read.dropped.length ? ` No usable rate, left out: ${read.dropped.join(", ")}.` : ""),
+    );
+  });
   $("#reference-save").addEventListener("click", () => {
+    status("");
     const entry = {};
     for (const [kind] of REFERENCE_KINDS) {
       const rate = parseFloat(input(kind).value);
@@ -870,8 +901,13 @@ function downloadResults() {
         .join(","),
     );
   }
-  const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
-  const a = el("a", { href: url, download: "rate-review-results.csv" });
+  download("rate-review-results.csv", lines.join("\n"), "text/csv");
+}
+
+/** Hand the browser a file made on the page. */
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = el("a", { href: url, download: name });
   document.body.append(a);
   a.click();
   a.remove();
