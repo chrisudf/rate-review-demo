@@ -14,7 +14,9 @@ import {
   missingColumns,
   monthlyRepayment,
   parseCsv,
+  marginText,
   parseDate,
+  readRevert,
   repayText,
   resolveLender,
   sameGroup,
@@ -149,6 +151,9 @@ function breakEven(net, sameLender) {
 
 function readLoan() {
   const f = new FormData($("#loan-form"));
+  // From the client's contract, as a figure or as "8.77 less 1.20"; blank to estimate it.
+  const revert = readRevert(f.get("revertRate"));
+  const rolls = revert?.rate >= 1 && revert.rate < 20;
   return {
     rate: parseFloat(f.get("rate")),
     balance: parseFloat(f.get("balance")),
@@ -160,7 +165,10 @@ function readLoan() {
     annualFee: Math.max(0, parseFloat(f.get("annualFee")) || 0),
     offset: f.get("offset") === "on",
     fixedUntil: parseDate(f.get("fixedUntil")), // a day number, or null for a variable loan
-    revertRate: parseFloat(f.get("revertRate")) || null, // from the client's contract; blank to estimate it
+    revertRate: rolls ? revert.rate : null,
+    revertReference: rolls ? (revert.reference ?? null) : null,
+    revertMargin: revert?.margin ?? null,
+    revertUnread: String(f.get("revertRate") ?? "").trim() !== "" && !rolls, // typed, but not a rate
     type: "VARIABLE",
   };
 }
@@ -193,6 +201,19 @@ function fixedParts(loan, fixed) {
       ),
     );
   }
+  if (loan.revertUnread) {
+    parts.push(
+      el(
+        "p",
+        {},
+        loan.revertMargin != null
+          ? "The revert rate entered gives a margin but no reference rate. "
+          : "The revert rate entered could not be read. ",
+        'Write the figure ("7.49") or the reference rate and the margin ("8.77 less 1.20").',
+        revert ? " The estimate is used instead." : "",
+      ),
+    );
+  }
   if (revert) {
     const range = revert.low === revert.high ? pct(revert.low) : `${revert.low.toFixed(2)}–${pct(revert.high)}`;
     // What the lender's own best variable rate is worth against the rate the loan would land on.
@@ -202,7 +223,9 @@ function fixedParts(loan, fixed) {
         "p",
         {},
         revert.contract
-          ? `If nothing is done at the end of the term, the loan rolls to ${range} (the rate entered from the contract).`
+          ? `If nothing is done at the end of the term, the loan rolls to ${range} (the rate entered from the contract${
+              revert.reference != null ? `: ${marginText(revert.reference, revert.margin)}` : ""
+            }).`
           : `If nothing is done at the end of the term, the loan is estimated to roll to ${range} (read from ${lender}'s comparison rates).`,
         ask ? ` Asking for ${pct(atLender.row.rate)} at rollover instead is worth about ${money.format(ask.annual)}/year.` : "",
       ),

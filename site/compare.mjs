@@ -579,14 +579,60 @@ export function estimateRevertRate(rows, loan, fees = null) {
   return { low: Math.min(...found), high: Math.max(...found), count: found.length };
 }
 
+const REFERENCE_WORDS = /\b(?:svr|reference|standard variable|index|base)\b/;
+const BELOW_WORDS = /\bless\b|\bminus\b|\bbelow\b|\boff\b|\bunder\b|\bdiscount|[-−–]/;
+const ABOVE_WORDS = /\bplus\b|\babove\b|\bover\b|\bloading\b|\+/;
+
+/**
+ * A contract's revert rate as it is written. Contracts give it as a figure or as the lender's
+ * reference rate less a margin:
+ *  {rate}                     "7.49", "7.49% p.a."
+ *  {rate, reference, margin}  "8.77% less 1.20%", "SVR 8.77 - 1.2", "1.20% off the SVR of 8.77%",
+ *                             or a margin alone when `reference` (the reference rate) is given
+ *  {rate, margin}             "7.57 (SVR less 1.20)": the figure is taken, the margin is a remark
+ *  {margin}                   "SVR less 1.20%" with no reference rate to take it from
+ *  null                       blank, or not readable as any of these.
+ * `margin` is points below the reference rate, negative for a loading above it.
+ */
+export function readRevert(text, reference = null) {
+  const s = String(text ?? "").toLowerCase().replace(/\bp\.?\s?a\b\.?|per annum|,/g, " ").trim();
+  const figures = [...s.matchAll(/\d+(?:\.\d+)?/g)].map((m) => ({ value: parseFloat(m[0]), at: m.index }));
+  if (!figures.length || figures.length > 2) return null;
+  const below = s.search(BELOW_WORDS);
+  const above = s.search(ABOVE_WORDS);
+  if (below >= 0 && above >= 0) return null;
+  const sign = below >= 0 ? below : above;
+  const cents = (n) => Math.round(n * 100) / 100;
+  if (sign < 0) return figures.length === 1 ? { rate: figures[0].value } : null;
+  const way = below >= 0 ? 1 : -1;
+  if (figures.length === 1) {
+    const margin = way * figures[0].value;
+    return reference > 0 ? { rate: cents(reference - margin), reference, margin } : { margin };
+  }
+  const [first, second] = figures;
+  // "7.57 (SVR less 1.20)": the reference is named after the first figure, so that figure is the rate.
+  const named = s.slice(first.at, sign).search(REFERENCE_WORDS);
+  if (named >= 0 && sign < second.at) return { rate: first.value, margin: way * second.value };
+  const [high, low] = first.value >= second.value ? [first.value, second.value] : [second.value, first.value];
+  return { rate: cents(high - way * low), reference: high, margin: way * low };
+}
+
+/** "8.77% less 1.20" for a reference rate and a margin below it; "plus" for a loading. */
+export const marginText = (reference, margin) =>
+  `${reference.toFixed(2)}% ${margin >= 0 ? "less" : "plus"} ${Math.abs(margin).toFixed(2)}`;
+
 /**
  * The rate a fixed loan rolls to: the one in the client's contract when the loan carries it
  * (`loan.revertRate`, from the lender's letter or the loan contract), else the estimate.
  * Same shape as estimateRevertRate, with `contract: true` and no range when it is the
- * client's own figure. A contract rate needs no lender in the data.
+ * client's own figure, plus `reference` and `margin` when the contract gave it that way.
+ * A contract rate needs no lender in the data.
  */
 export function rollRate(rows, loan, fees = null) {
-  if (loan.revertRate > 0) return { low: loan.revertRate, high: loan.revertRate, count: 0, contract: true };
+  if (loan.revertRate > 0) {
+    const basis = loan.revertReference != null ? { reference: loan.revertReference, margin: loan.revertMargin } : {};
+    return { low: loan.revertRate, high: loan.revertRate, count: 0, contract: true, ...basis };
+  }
   return estimateRevertRate(rows, loan, fees);
 }
 
@@ -709,6 +755,11 @@ export const BOOK_FIELDS = [
       "rate_after_fixed_term", "variable_rate_after_fixed", "revert_variable_rate", "contract_revert_rate"],
   },
   {
+    key: "reference_rate", label: "Lender's reference rate (%)",
+    names: ["reference_rate", "lender_reference_rate", "svr", "standard_variable_rate", "reference_variable_rate",
+      "variable_reference_rate", "index_rate"],
+  },
+  {
     key: "settled", label: "Settlement date",
     names: ["settled", "settlement_date", "settled_date", "date_settled", "settlement", "loan_settlement_date", "funded_date", "drawdown_date"],
   },
@@ -775,6 +826,9 @@ export function applyColumns(records, mapping, { today = new Date() } = {}) {
 
 /** Validate one CSV row into a loan, or return {error}. */
 export function toLoan(rec, brandNames) {
+  const given = (v) => String(v ?? "").trim() !== "";
+  const reference = given(rec.reference_rate) ? num(rec.reference_rate) : null;
+  const revert = readRevert(rec.revert_rate, reference);
   const loan = {
     client: rec.client || rec.name || "",
     lenderInput: rec.lender || "",
@@ -786,7 +840,11 @@ export function toLoan(rec, brandNames) {
     annualFee: num(rec.annual_fee) || 0, // optional column: package or service fees paid today
     offset: YES.has(squash(rec.offset)), // optional column: the client uses an offset account
     fixedUntil: parseDate(rec.fixed_until), // optional column: last day of a fixed-rate term
-    revertRate: String(rec.revert_rate ?? "").trim() ? num(rec.revert_rate) : null, // optional column: the rate the contract rolls to
+    // Optional columns: the rate the contract rolls to, as a figure or as a margin off the
+    // lender's reference rate ("8.77 less 1.20", or "SVR less 1.20" with a reference_rate).
+    revertRate: revert?.rate ?? null,
+    revertReference: revert?.reference ?? null,
+    revertMargin: revert?.margin ?? null,
     settled: parseDate(rec.settled), // optional column: settlement date of a loan the broker wrote
     purpose: readPurpose(rec.purpose),
     repayment: readRepayment(rec.repayment),
@@ -799,9 +857,10 @@ export function toLoan(rec, brandNames) {
   if (!loan.purpose) problems.push("purpose");
   if (!loan.repayment) problems.push("repayment");
   if (rec.fixed_until && loan.fixedUntil == null) problems.push("fixed_until (a date, e.g. 2027-03-31 or 31/03/2027)");
-  if (loan.revertRate != null && !(loan.revertRate >= MIN_RATE_PCT && loan.revertRate < 20)) {
-    problems.push("revert_rate (as a percentage, e.g. 7.49)");
+  if ((given(rec.revert_rate) && !revert) || (loan.revertRate != null && !(loan.revertRate >= MIN_RATE_PCT && loan.revertRate < 20))) {
+    problems.push('revert_rate (a percentage, e.g. 7.49, or the reference rate and the margin, e.g. "8.77 less 1.20")');
   }
+  if (reference != null && !(reference >= MIN_RATE_PCT && reference < 20)) problems.push("reference_rate (as a percentage, e.g. 8.77)");
   if (rec.settled && loan.settled == null) problems.push("settled (a date, e.g. 2025-06-30 or 30/06/2025)");
   if (Number.isNaN(loan.lvr)) loan.lvr = null;
   else if (loan.lvr > 0 && loan.lvr <= 1.5) loan.lvr *= 100; // 0.74 exported for 74%
@@ -935,8 +994,13 @@ export function scanBook(
         : { best, atLender };
       const target = rolled.atLender ?? rolled.best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
+      if (loan.revertRate == null && loan.revertMargin != null) {
+        const m = loan.revertMargin;
+        notes.push(`contract gives ${Math.abs(m).toFixed(2)} ${m >= 0 ? "below" : "above"} the reference rate: add a reference_rate to use it`);
+      }
       if (revert?.contract) {
-        notes.push(`rolls to ${revert.low.toFixed(2)}% (contract)`);
+        const basis = revert.reference != null ? `: ${marginText(revert.reference, revert.margin)}` : "";
+        notes.push(`rolls to ${revert.low.toFixed(2)}% (contract${basis})`);
       } else if (revert) {
         const range = revert.low === revert.high ? `${revert.low.toFixed(2)}%` : `${revert.low.toFixed(2)}–${revert.high.toFixed(2)}%`;
         notes.push(`est. to roll to ${range} (from ${displayName(loan.lender)}'s comparison rates)`);

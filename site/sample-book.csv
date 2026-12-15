@@ -11,4 +11,4 @@ Client I (sample),Bendigo Bank,275000,7.39,14,45,Owner Occupied,P&I,,,,
 Client J (sample),St George,830000,6.95,29,78,Owner Occupied,P&I,yes,,{today-14m},
 Client K (sample),Westpac,540000,5.89,24,66,Owner Occupied,P&I,,{today+500d},,
 Client L (sample),CBA,480000,7.19,23,72,Owner Occupied,P&I,,{today+700d},,
-Client M (sample),ING,465000,6.19,24,71,Owner Occupied,P&I,,{today+60d},,7.34
+Client M (sample),ING,465000,6.19,24,71,Owner Occupied,P&I,,{today+60d},,8.54 less 1.20

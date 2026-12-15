@@ -99,8 +99,15 @@ Where the client's contract or the lender's expiry letter gives the rate, put it
 `revert_rate` column (or "Revert rate in the contract" on the one-loan form) and it is used
 instead of the estimate: the note reads "rolls to 7.49% (contract)" and the results CSV says
 `contract` in `revert_rate_from`. It also prices a fixed loan at a lender the data has no
-rates for. Contracts often state the rate as a margin off a reference rate that moves, so
-enter the figure from the most recent letter.
+rates for.
+
+Contracts often state the rate as the lender's reference rate less a margin. Write it that
+way and the two are subtracted: `8.77 less 1.20`, `SVR 8.77% - 1.20%`, `1.20% off the SVR of
+8.77%` all give 7.57%, and the note shows the working ("rolls to 7.57% (contract: 8.77% less
+1.20)"). A margin alone (`SVR less 1.20%`) needs the reference rate from a `reference_rate`
+column; without one the estimate stands and the note asks for it. Lenders do not publish
+reference rates in the data, so the tool cannot look one up, and a reference rate moves:
+take it from the lender's most recent letter or its website.
 
 #### Break cost estimate
 
