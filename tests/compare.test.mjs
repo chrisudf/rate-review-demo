@@ -4,6 +4,7 @@ import {
   bestOffers,
   checkLoan,
   dayOf,
+  estimateBreakCost,
   feeKey,
   isoDay,
   lenderDeals,
@@ -511,4 +512,87 @@ test("checkLoan and scanBook count the low end of a cashback only when given the
   const base = { lender: "", balance: "500000", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
   const [scan] = scanBook([{ ...base, client: "a" }], rows, ["Westpac", "Other"], { switchCost: 800, cashback });
   assert.equal(scan.target.net.cashback, 2000);
+});
+
+test("estimateBreakCost uses the lender's fixed rate for the term nearest the time left", () => {
+  const fixed = (brand, fixedMonths, rate, extra = {}) => row({ brand, type: "FIXED", fixedMonths, rate, ...extra });
+  const rows = [
+    fixed("Westpac", 12, 6.4),
+    fixed("Westpac", 12, 6.2, { purpose: "INV" }), // another kind of loan
+    fixed("Westpac", 24, 6.0),
+    fixed("Westpac", 36, 5.9),
+    fixed("Other", 24, 5.0),
+    row({ brand: "Westpac", rate: 5.5 }), // variable rates are not a reference
+  ];
+  const loan = { ...profile, lender: "Westpac", rate: 7.0, balance: 500000 };
+  assert.deepEqual(estimateBreakCost(rows, loan, 22), { cost: 0.01 * 500000 * (22 / 12), rate: 6.0, fixedMonths: 24 });
+  assert.equal(estimateBreakCost(rows, loan, 5).fixedMonths, 12);
+  assert.equal(estimateBreakCost(rows, loan, 18).rate, 6.0); // halfway: the lower rate, the higher cost
+  assert.equal(estimateBreakCost(rows, { ...loan, rate: 5.8 }, 22).cost, 0); // rates have risen since
+  assert.equal(estimateBreakCost(rows, { ...loan, lender: "Nobody" }, 22), null);
+  assert.equal(estimateBreakCost(rows, { ...loan, lender: null }, 22), null);
+  assert.equal(estimateBreakCost(rows, loan, 0), null);
+  // The loan's offset need does not hide the lender's fixed rates.
+  assert.equal(estimateBreakCost(rows, { ...loan, offset: true }, 22).rate, 6.0);
+});
+
+test("a break cost is paid even on a move within the lender", () => {
+  const net = netSavings(300, { upfront: 400, annual: 0 }, { switchCost: 800, breakCost: 1500, sameLender: true });
+  assert.equal(net.upfront, 1500);
+  assert.equal(net.breakEvenMonths, 5);
+  assert.equal(netSavings(300, { upfront: 400, annual: 0 }, { switchCost: 800, breakCost: 1500 }).upfront, 2700);
+});
+
+test("scanBook flags a fixed loan only when the saving repays the break cost in time", () => {
+  const today = new Date("2027-01-15T10:00:00+10:00");
+  const fixed = (fixedMonths, rate) => row({ brand: "Westpac", productId: "f", type: "FIXED", fixedMonths, rate });
+  const rows = [
+    row({ brand: "Westpac", productId: "w", rate: 6.9 }),
+    row({ brand: "Other", productId: "o", rate: 6.0 }),
+    fixed(12, 6.6),
+    fixed(24, 6.5),
+  ];
+  const base = { lender: "Westpac", balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const book = [
+    { ...base, client: "worth it", rate: "7.0", fixed_until: "2029-01-15" },
+    { ...base, client: "locked low", rate: "5.5", fixed_until: "2029-01-15" },
+    { ...base, client: "too short", rate: "7.0", fixed_until: "2027-06-15" },
+    { ...base, client: "no fixed rates", lender: "Other", rate: "7.0", fixed_until: "2029-01-15" },
+    { ...base, client: "recent", rate: "7.0", fixed_until: "2029-01-15", settled: "2026-06-01" },
+  ];
+  const scan = scanBook(book, rows, ["Westpac", "Other"], { today, switchCost: 800 });
+  const by = Object.fromEntries(scan.map((r) => [r.loan.client, r]));
+
+  const worth = by["worth it"];
+  assert.equal(worth.status, "break");
+  assert.equal(worth.target.row.brand, "Other");
+  const months = worth.daysLeft / (365.25 / 12);
+  assert.ok(Math.abs(worth.breakCost - 0.005 * 500000 * (months / 12)) < 1e-6); // 7.0% against the 2-year 6.5%
+  assert.ok(Math.abs(worth.target.net.upfront - (worth.breakCost + 800)) < 1e-6);
+  assert.ok(worth.target.net.breakEvenMonths < months);
+  assert.ok(worth.termNet > 0);
+  assert.match(worth.note, /est\. break cost \$5,003 \(Westpac's 2-year fixed rate is now 6\.50%\)/);
+  assert.match(worth.note, /ahead by the end of the term/);
+
+  assert.equal(by["locked low"].status, "fixed");
+  assert.equal(by["locked low"].breakCost, 0);
+  assert.match(by["locked low"].note, /no break cost expected/);
+
+  // Five months left: $800 to move and the break cost are not repaid in time by Other,
+  // and Westpac's own variable rate is not lower by the threshold.
+  assert.equal(by["too short"].status, "fixed");
+  assert.ok(by["too short"].breakCost > 0);
+  assert.match(by["too short"].note, /less than \$500 after the costs/);
+  // A gain is only worth a call above the margin asked for.
+  const strict = scanBook(book, rows, ["Westpac", "Other"], { today, switchCost: 800, minBreakGain: 2000 });
+  assert.ok(strict.every((r) => r.status === "fixed"));
+  const bigger = scanBook([book[0], { ...book[0], client: "bigger", balance: "900000" }], rows, ["Westpac", "Other"], { today, switchCost: 800 });
+  assert.deepEqual(bigger.map((r) => r.loan.client), ["bigger", "worth it"]);
+
+  assert.equal(by["no fixed rates"].status, "fixed");
+  assert.equal(by["no fixed rates"].breakCost, null);
+
+  assert.equal(by["recent"].status, "break");
+  assert.equal(by["recent"].clawback, true);
+  assert.deepEqual(scan.map((r) => r.status), ["break", "break", "fixed", "fixed", "fixed"]);
 });

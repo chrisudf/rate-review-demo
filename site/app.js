@@ -70,7 +70,7 @@ function feesCell(row) {
 }
 
 function breakEven(net, sameLender) {
-  if (sameLender) return "—"; // a reprice has nothing to recover
+  if (sameLender && net.upfront === 0) return "—"; // a reprice has nothing to recover
   if (net.breakEvenMonths === Infinity) return "never";
   return net.breakEvenMonths > 0 ? `${Math.ceil(net.breakEvenMonths)} mths` : "at once";
 }
@@ -401,14 +401,15 @@ const STATUS = {
   expiring: ["Fixed rate ending", "tag expiring"],
   reprice: ["Ask lender to reprice", "tag reprice"],
   refinance: ["Refinance candidate", "tag refi"],
+  break: ["Ask for a break-cost quote", "tag breakq"],
   ok: ["OK", "tag ok"],
   fixed: ["Fixed", "tag none"],
   none: ["No match", "tag none"],
   error: ["Fix row", "tag err"],
 };
-// Statuses that name a product to move to; only the first two also state a saving.
-const HAS_TARGET = new Set(["reprice", "refinance", "expiring"]);
-const HAS_SAVING = new Set(["reprice", "refinance"]);
+// Statuses that name a product to move to; all but "expiring" also state a saving.
+const HAS_TARGET = new Set(["reprice", "refinance", "break", "expiring"]);
+const HAS_SAVING = new Set(["reprice", "refinance", "break"]);
 
 function actionLabel(r) {
   if (r.status !== "expiring") return STATUS[r.status][0];
@@ -466,6 +467,7 @@ function renderBook(records) {
   const refiNet = refi.reduce((s, r) => s + r.target.net.firstYear, 0);
   const expiring = lastScan.filter((r) => r.status === "expiring").length;
   const clawback = lastScan.filter((r) => r.clawback).length;
+  const breaks = lastScan.filter((r) => r.status === "break").length;
   $("#book-summary").replaceChildren(
     el(
       "p",
@@ -487,6 +489,15 @@ function renderBook(records) {
           {},
           `${expiring} fixed rate${expiring === 1 ? " ends" : "s end"} within ${fixedWindowDays} days: ` +
             "the target is the variable rate to ask for at rollover.",
+        )
+      : "",
+    breaks
+      ? el(
+          "p",
+          {},
+          `${breaks} fixed loan${breaks === 1 ? "" : "s"} could be worth breaking: a lower variable rate would repay the ` +
+            "estimated break cost before the fixed term ends. The break cost is a rule-of-thumb estimate from the " +
+            "lender's current fixed rates; get the lender's quote before advising.",
         )
       : "",
     clawback
@@ -522,7 +533,7 @@ function netCells(r, target) {
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "net_first_year", "break_even_months", "fixed_until", "clawback_window", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "net_first_year", "break_even_months", "fixed_until", "est_break_cost", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {
@@ -540,6 +551,7 @@ function downloadResults() {
         r.annual ? Math.round(r.annual) : "",
         ...netCells(r, HAS_SAVING.has(r.status) ? t : null),
         r.loan.fixedUntil != null ? isoDay(r.loan.fixedUntil) : "",
+        r.breakCost != null ? Math.round(r.breakCost) : "",
         r.clawback ? "yes" : "",
         r.note ?? "",
       ]

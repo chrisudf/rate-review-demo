@@ -66,15 +66,38 @@ the fixed rates of that product are still listed as having it.
 ### Fixed-rate expiry
 
 Give a loan a `fixed_until` date in the CSV (`2027-03-31` or `31/03/2027`, day first) and the
-`rate` column is read as its fixed rate. While the term runs the loan is not compared with
-variable rates, because leaving early has break costs:
+`rate` column is read as its fixed rate. While the term runs the loan is not flagged on the
+rate gap alone, because leaving early has break costs:
 
 - ending within the window (90 days by default): **Fixed rate ends in N days**, listed first,
   soonest first. The target is the variable rate to ask for at rollover: the lender's own best
   published rate, with a cheaper lender named in the note. No saving is stated, because the
   rate the loan would revert to is not published in a comparable way.
-- ending later: **Fixed**, with the date.
+- ending later: **Fixed**, with the date and an estimated break cost, or **Ask for a
+  break-cost quote** when leaving early looks worth it (below).
 - already ended: scanned as a variable loan, with a note to check the rate is the current one.
+
+#### Break cost estimate
+
+For a fixed loan with longer to run than the window, the scan estimates what the lender would
+charge to end the term today, using the rule of thumb lenders describe:
+
+    (the loan's fixed rate - the lender's current fixed rate for the time left)
+      x balance x years left
+
+and nothing when the lender's current rate is higher. The current rate is the lender's
+cheapest published fixed rate for that kind of loan at the term nearest the time left. The
+loan is flagged **Ask for a break-cost quote** when a variable rate is lower by the threshold
+and, by the end of the fixed term, the saving leaves at least $500 after the break cost, plus
+fees and switching costs if the target is another lender. Only the months left on the term
+count, because after it the loan could move for free. The net and break-even columns include
+the break cost, the note says how far ahead the client is by the end of the term, and the
+largest gain is listed first.
+
+This is a guide to which loans deserve a quote, not the quote. A lender works from its
+wholesale funding rates on the day the loan was fixed and today, which are not public; the
+estimate also takes the `rate` column to be the fixed rate and ignores the balance falling
+over the term. Lenders with no published fixed rates get no estimate.
 
 The sample book writes its dates relative to today (`{today+40d}`); a real CSV needs real dates.
 
@@ -146,5 +169,6 @@ node --test tests/compare.test.mjs
   even where the package is optional, and valuation and LMI are not counted. Cashbacks are
   not checked for eligibility, and a cashback the lender takes back if the loan leaves early
   is not modelled. A data file built before fees were collected shows switching costs only.
-- Fixed loans are tracked by expiry date only: break costs and revert rates are not estimated.
+- Break costs are a rule-of-thumb estimate from published fixed rates, not a lender's quote.
+  Revert rates are not estimated.
 - Not credit assistance or advice.

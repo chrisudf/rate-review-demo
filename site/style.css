@@ -92,6 +92,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
 .tag.reprice { background: var(--accent-soft); color: var(--accent); }
 .tag.refi { background: var(--warn-soft); color: var(--warn); }
+.tag.breakq { background: #f1eafa; color: #5b2d91; }
 .tag.expiring { background: #e6eefb; color: #1f4f9c; }
 .tag.clawback { background: var(--bad-soft); color: var(--bad); margin-top: 3px; }
 .tag.ok, .tag.none { background: #eef0f2; color: var(--muted); }

@@ -144,11 +144,17 @@ export const feeKey = (row) => `${row.brand}|${row.productId}`;
  *  switchCost:       leaving the old lender plus government charges; paid only when the lender changes.
  *  currentAnnualFee: what the loan costs to keep today.
  *  cashback:         dollars the new lender pays on settlement; like the costs, only on a move.
+ *  breakCost:        what the current lender charges to end a fixed term early; paid even
+ *                    when the loan stays with that lender.
  * breakEvenMonths is Infinity when the yearly fees eat the whole saving.
  */
-export function netSavings(monthly, fees, { switchCost = 0, currentAnnualFee = 0, sameLender = false, cashback = 0 } = {}) {
+export function netSavings(
+  monthly,
+  fees,
+  { switchCost = 0, currentAnnualFee = 0, sameLender = false, cashback = 0, breakCost = 0 } = {},
+) {
   const annualFee = fees?.annual ?? 0;
-  const upfront = sameLender ? 0 : switchCost + (fees?.upfront ?? 0);
+  const upfront = (sameLender ? 0 : switchCost + (fees?.upfront ?? 0)) + breakCost;
   const back = sameLender ? 0 : cashback;
   const netMonthly = monthly - (annualFee - currentAnnualFee) / 12;
   return {
@@ -186,7 +192,11 @@ export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
  * `panel` limits the market offers; the current lender is always checked, on the panel or not,
  * because a repricing ask needs no accreditation.
  */
-export function checkLoan(rows, loan, { limit = 10, panel = null, fees = null, switchCost = 0, cashback = null } = {}) {
+export function checkLoan(
+  rows,
+  loan,
+  { limit = 10, panel = null, fees = null, switchCost = 0, cashback = null, breakCost = 0 } = {},
+) {
   // `fees` is the data's fee map; `loan.annualFee` is what the loan costs to keep today.
   // `cashback` is the data's cashback map when offers are to be counted: the low end of each
   // offer is used, because which tier a loan lands in is written in free text.
@@ -197,6 +207,7 @@ export function checkLoan(rows, loan, { limit = 10, panel = null, fees = null, s
       currentAnnualFee: loan.annualFee || 0,
       sameLender: row.brand === loan.lender,
       cashback: cashback?.[feeKey(row)]?.min ?? 0,
+      breakCost,
     });
     return { row, ...gross, net };
   };
@@ -317,6 +328,39 @@ export function monthsBetween(from, to) {
   return b.getUTCDate() < a.getUTCDate() ? months - 1 : months;
 }
 
+const DAYS_PER_MONTH = 365.25 / 12;
+const dollars = (n) => `$${Math.round(n).toLocaleString("en-AU")}`;
+
+/**
+ * Rough cost of ending a fixed loan `monthsLeft` months early, or null when the lender
+ * publishes no fixed rate to compare with.
+ *
+ * The rule of thumb lenders describe: (the loan's fixed rate - the rate the lender offers
+ * today for the time left) x balance x years left, and nothing when today's rate is higher.
+ * Today's rate is the lender's cheapest published fixed rate for this kind of loan at the term
+ * nearest the time left; between two terms the lower rate is used, which gives the higher
+ * cost. A lender's own figure works from its wholesale funding rates on the day the loan was
+ * fixed and today, so this is a guide to whether a quote is worth asking for, not the quote.
+ * Returns {cost, rate, fixedMonths}.
+ */
+export function estimateBreakCost(rows, loan, monthsLeft) {
+  if (!loan.lender || !(monthsLeft > 0)) return null;
+  const profile = { ...loan, type: "FIXED", offset: false };
+  let ref = null;
+  for (const row of rows) {
+    if (row.brand !== loan.lender || row.type !== "FIXED" || !row.fixedMonths) continue;
+    profile.fixedMonths = row.fixedMonths;
+    if (!matches(row, profile)) continue;
+    const distance = Math.abs(row.fixedMonths - monthsLeft);
+    if (!ref || distance < ref.distance || (distance === ref.distance && row.rate < ref.row.rate)) ref = { row, distance };
+  }
+  if (!ref) return null;
+  const cost = (Math.max(0, loan.rate - ref.row.rate) / 100) * loan.balance * (monthsLeft / 12);
+  return { cost, rate: ref.row.rate, fixedMonths: ref.row.fixedMonths };
+}
+
+const termLabel = (months) => (months % 12 === 0 ? `${months / 12}-year` : `${months}-month`);
+
 const monthsAgo = (n) => (n < 1 ? "less than a month ago" : n === 1 ? "1 month ago" : `${n} months ago`);
 
 /** Validate one CSV row into a loan, or return {error}. */
@@ -362,6 +406,12 @@ export function toLoan(rec, brandNames) {
  *                for at rollover (their lender's best, else the best on offer); no saving is
  *                stated, since the rate the loan would revert to is not known.
  *  - "fixed":    the term ends later.
+ *  - "break":    the term ends later, but a variable rate at least `threshold` lower would
+ *                leave `minBreakGain` dollars or more by the end of the term, after the
+ *                estimated break cost (see estimateBreakCost) and the cost of moving.
+ *                `target.net` counts the break cost as an upfront cost and only the months
+ *                left as saving; `termNet` is what is left by the end of the term. Largest first.
+ * Both carry `breakCost`: dollars, or null when it cannot be estimated.
  * Once the date has passed the loan is scanned as variable.
  *
  * A client with a `settled` date less than `clawbackMonths` ago is inside the clawback window:
@@ -382,6 +432,7 @@ export function scanBook(
     fixedWindowDays = 90,
     clawbackMonths = 24,
     cashback = null,
+    minBreakGain = 500,
   } = {},
 ) {
   const now = dayOf(today);
@@ -389,16 +440,63 @@ export function scanBook(
     const loan = toLoan(rec, brandNames);
     if (loan.error) return { loan, status: "error", note: loan.error, annual: 0 };
     const daysLeft = loan.fixedUntil == null ? null : loan.fixedUntil - now;
-    if (daysLeft != null && daysLeft > fixedWindowDays) {
-      return { loan, status: "fixed", note: `fixed until ${isoDay(loan.fixedUntil)}`, annual: 0, daysLeft };
-    }
-    const { best, atLender } = checkLoan(rows, loan, { limit: 1, panel, fees, switchCost, cashback });
+    // A fixed term with longer to run than the window: leaving means paying a break cost.
+    const monthsLeft = daysLeft != null && daysLeft > fixedWindowDays ? daysLeft / DAYS_PER_MONTH : null;
+    const breaking = monthsLeft == null ? null : estimateBreakCost(rows, loan, monthsLeft);
+    const { best, atLender } = checkLoan(rows, loan, {
+      limit: 1,
+      panel,
+      fees,
+      switchCost,
+      cashback,
+      breakCost: breaking?.cost ?? 0,
+    });
     const noMatch = panel ? "no matching published rate on the panel" : "no matching published rate";
     const unknownLender = loan.lenderInput && !loan.lender ? `no published rates for "${loan.lenderInput}" in this data` : null;
     // A settlement date in the future is a typo, not a clawback risk.
     const settledMonths = loan.settled == null || loan.settled > now ? null : monthsBetween(loan.settled, now);
     const inClawback = settledMonths != null && settledMonths < clawbackMonths;
     const settledNote = inClawback ? `settled ${monthsAgo(settledMonths)}, inside the ${clawbackMonths}-month clawback window` : null;
+    if (monthsLeft != null) {
+      const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
+      const lower = (o) => o && o.gap >= threshold - GAP_EPSILON;
+      if (!breaking) {
+        if (lower(atLender) || lower(best)) {
+          const o = lower(atLender) ? atLender : best;
+          notes.push(
+            `${o.row.rate.toFixed(2)}% variable at ${displayName(o.row.brand)}, but no break cost can be estimated: ` +
+              (loan.lender ? "the lender publishes no matching fixed rate" : "the lender is not in this data"),
+          );
+        }
+        return { loan, best, atLender, status: "fixed", annual: 0, daysLeft, breakCost: null, note: notes.join("; ") };
+      }
+      const basis = `${displayName(loan.lender)}'s ${termLabel(breaking.fixedMonths)} fixed rate is now ${breaking.rate.toFixed(2)}%`;
+      notes.push(breaking.cost > 0 ? `est. break cost ${dollars(breaking.cost)} (${basis})` : `no break cost expected (${basis})`);
+      // Worth a quote when the saving over the months left clears every cost with room to
+      // spare: the estimate is rough, so a few dollars ahead is not a reason to call.
+      // After the term the loan could move for free, so only the months left count.
+      const ahead = (o) => o.net.netMonthly * monthsLeft - o.net.upfront + o.net.cashback;
+      const pays = (o) => lower(o) && ahead(o) >= minBreakGain;
+      const chosen = pays(atLender) ? atLender : pays(best) ? best : null;
+      if (!chosen) {
+        if (lower(atLender) || lower(best)) {
+          notes.push(`a lower variable rate would leave less than ${dollars(minBreakGain)} after the costs by the end of the term`);
+        }
+        return { loan, best, atLender, status: "fixed", annual: 0, daysLeft, breakCost: breaking.cost, note: notes.join("; ") };
+      }
+      const net = chosen.net;
+      const months = Math.min(12, monthsLeft);
+      const termNet = ahead(chosen);
+      const target = { ...chosen, net: { ...net, firstYear: net.netMonthly * months - net.upfront + net.cashback } };
+      notes.push(`about ${dollars(termNet)} ahead by the end of the term after all costs`);
+      const clawback = inClawback && chosen !== atLender;
+      if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);
+      if (loan.lvr == null) notes.push("LVR unknown: target assumes the best LVR tier");
+      return {
+        loan, best, atLender, status: "break", target, annual: chosen.annual, daysLeft, clawback,
+        breakCost: breaking.cost, termNet, note: notes.join("; "),
+      };
+    }
     if (daysLeft != null && daysLeft >= 0) {
       const target = atLender ?? best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
@@ -449,7 +547,12 @@ export function scanBook(
     return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, clawback, note };
   });
   // Fixed rates about to end come first, soonest first: they have a deadline.
-  const order = { expiring: 0, reprice: 1, refinance: 2, ok: 3, fixed: 4, none: 5, error: 6 };
-  const within = (a, b) => (a.daysLeft != null && b.daysLeft != null ? a.daysLeft - b.daysLeft : b.annual - a.annual);
+  const order = { expiring: 0, reprice: 1, refinance: 2, break: 3, ok: 4, fixed: 5, none: 6, error: 7 };
+  const within = (a, b) =>
+    a.status === "break" && b.status === "break"
+      ? b.termNet - a.termNet
+      : a.daysLeft != null && b.daysLeft != null
+        ? a.daysLeft - b.daysLeft
+        : b.annual - a.annual;
   return results.sort((a, b) => order[a.status] - order[b.status] || within(a, b));
 }
