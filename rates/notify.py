@@ -2,6 +2,10 @@
 
     python -m rates.notify NEW.json --previous OLD.json           # the message, in Markdown
     python -m rates.notify NEW.json --previous OLD.json --title   # its one-line title
+    python -m rates.notify NEW.json --previous OLD.json --shared CHECK.json
+
+`--shared` takes the output of `node tools/shared-to-check.mjs`: the entries of the shared
+reference rate tables made before a move. The message then lists the ones these lenders have.
 
 Prints nothing when the build recorded no move that the build before did not already have,
 so running twice on a day says nothing the second time. The weekly workflow opens a GitHub
@@ -58,7 +62,53 @@ def title(found: list[tuple[str, dict]]) -> str:
     return f"Variable rates moved: {who} (refresh of {day})"
 
 
-def message(found: list[tuple[str, dict]], held: dict | None = None, site: str | None = None) -> str:
+def _rate(value) -> str:
+    return f"{value:.2f}%" if isinstance(value, (int, float)) else "—"
+
+
+def shared_lines(found: list[tuple[str, dict]], shared: list | None) -> list[str]:
+    """The part of the message about the shared reference rate tables; nothing when `shared` is None.
+
+    `shared` is the list tools/shared-to-check.mjs prints. Entries of the lenders in `found`
+    are set out one kind of loan a line; lenders marked for an earlier move are only named.
+    """
+    if shared is None:
+        return []
+    entries = [e for e in shared if isinstance(e, dict) and isinstance(e.get("brand"), str) and isinstance(e.get("kinds"), list)]
+    moved = {brand for brand, _ in found}
+    rows = []
+    for entry in entries:
+        if entry["brand"] not in moved:
+            continue
+        for kind in entry["kinds"]:
+            if not isinstance(kind, dict) or kind.get("kind") not in LABELS:
+                continue
+            rate, change = kind.get("rate"), kind.get("change")
+            both = isinstance(rate, (int, float)) and isinstance(change, (int, float))
+            since = f"{_change(change)} by {kind.get('on')}" if change else f"moved, last by {kind.get('on')}"
+            rows.append(
+                f"| {_name(entry['brand'])} | {LABELS[kind['kind']]} | {_rate(rate)} | {entry.get('updated') or '—'} "
+                f"| {since} | {_rate(rate + change) if both else '—'} |"
+            )
+    lines = ["", "### Shared reference rates to check", ""]
+    if rows:
+        lines += [
+            "These entries of the shared table were made before the move. "
+            "The last column is the rate entered plus the change in the lender's variable rates since: where to expect it, not a figure that was looked up.",
+            "",
+            "| Lender | Loan | Rate entered | Entered | Variable rates since | If it moved with them |",
+            "|---|---|--:|---|---|--:|",
+            *rows,
+        ]
+    else:
+        lines.append("None of these lenders has an entry in the shared reference rate tables that was made before the move.")
+    earlier = sorted({_name(e["brand"]) for e in entries if e["brand"] not in moved}, key=str.lower)
+    if earlier:
+        lines += ["", f"Still marked from earlier moves: {', '.join(earlier)}."]
+    return lines
+
+
+def message(found: list[tuple[str, dict]], held: dict | None = None, site: str | None = None, shared: list | None = None) -> str:
     # One line a paragraph: GitHub keeps the line breaks of an issue as they are written.
     lines = [
         "These lenders changed most of their variable rates by the same amount between two weekly refreshes. "
@@ -78,6 +128,7 @@ def message(found: list[tuple[str, dict]], held: dict | None = None, site: str |
         'A reference rate entered before the move, in a browser or in the shared files, is now marked "check" on the page'
         + (f": {site}" if site else "."),
     ]
+    lines += shared_lines(found, shared)
     if held:
         names = ", ".join(sorted((_name(brand) for brand in held), key=str.lower))
         lines += ["", f"Not fetched in full this week, so not fully compared: {names}. Their last rates are held and compared when they are back."]
@@ -85,12 +136,12 @@ def message(found: list[tuple[str, dict]], held: dict | None = None, site: str |
     return "\n".join(lines) + "\n"
 
 
-def _read(path: Path | None) -> dict | None:
+def _read(path: Path | None, kind: type = dict):
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path else None
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    return data if isinstance(data, kind) else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -99,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--previous", type=Path, help="the build before; without it every recorded move counts as new")
     parser.add_argument("--title", action="store_true", help="print the one-line title instead of the message")
     parser.add_argument("--site", help="address of the page, for the message")
+    parser.add_argument("--shared", type=Path, help="output of tools/shared-to-check.mjs; a file that cannot be read is left out")
     args = parser.parse_args(argv)
 
     new = _read(args.new)
@@ -108,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     found = new_moves(new, _read(args.previous))
     if found:
         held = new.get("held") if isinstance(new.get("held"), dict) else None
-        sys.stdout.write(title(found) + "\n" if args.title else message(found, held, args.site))
+        sys.stdout.write(title(found) + "\n" if args.title else message(found, held, args.site, _read(args.shared, list)))
     return 0
 
 

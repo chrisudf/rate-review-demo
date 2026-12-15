@@ -1,5 +1,9 @@
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import {
   applyColumns,
@@ -10,6 +14,7 @@ import {
   checkLoan,
   cleanReferences,
   sharedReferences,
+  sharedToCheck,
   referenceCsvProblems,
   csvHeader,
   comparisonRate,
@@ -1640,4 +1645,51 @@ test("the shared table is put together from the JSON file and the CSV file", () 
   // It is used like the JSON file's table.
   const loan = { lender: "Westpac", purpose: "OO", repayment: "PI" };
   assert.deepEqual(referenceFor({}, loan, both), { rate: 8.52, updated: "2026-12-22", shared: true });
+});
+
+test("shared entries made before a move are listed for the notification", () => {
+  const moves = {
+    Westpac: [{ on: "2026-12-22", since: "2026-12-15", OO_PI: -0.25, INV_PI: -0.25 }],
+    ANZ: [{ on: "2026-12-22", since: "2026-12-15", OO_PI: -0.25 }],
+  };
+  const shared = {
+    Westpac: { OO_PI: 8.77, INV_IO: 9.6, updated: "2026-12-01", source: "https://example.com/w" },
+    ANZ: { OO_PI: 8.6, updated: "2026-12-22" }, // entered the day the data saw the move
+    CommBank: { OO_PI: 8.8, updated: "2026-12-01" }, // did not move
+    "ING BANK (Australia) Ltd": { OO_PI: 8.54, updated: null }, // no date to compare with
+  };
+  assert.deepEqual(sharedToCheck(moves, shared), [
+    {
+      brand: "Westpac",
+      updated: "2026-12-01",
+      source: "https://example.com/w",
+      kinds: [{ kind: "OO_PI", change: -0.25, on: "2026-12-22", count: 1, rate: 8.77 }],
+    },
+  ]);
+  assert.deepEqual(sharedToCheck(undefined, shared), []);
+  assert.deepEqual(sharedToCheck(moves, null), []);
+
+  // The script reads a folder like site/data, with either shared file, both or neither.
+  const script = fileURLToPath(new URL("../tools/shared-to-check.mjs", import.meta.url));
+  const run = (folder) => JSON.parse(execFileSync(process.execPath, [script, folder], { encoding: "utf8" }));
+  const folder = mkdtempSync(join(tmpdir(), "rate-review-"));
+  try {
+    const rows = ["Westpac", "ANZ", "NATIONAL AUSTRALIA BANK"].map((brand) => ({ brand }));
+    const nab = { on: "2026-12-22", since: "2026-12-15", INV_IO: 0.1 };
+    writeFileSync(join(folder, "rates.json"), JSON.stringify({ rows, moves: { ...moves, "NATIONAL AUSTRALIA BANK": [nab] } }));
+    assert.deepEqual(run(folder), []);
+    writeFileSync(join(folder, "reference-rates.json"), JSON.stringify({ lenders: { Westpac: shared.Westpac } }));
+    // In the CSV the lender is named as in a client book.
+    writeFileSync(join(folder, "reference-rates.csv"), "lender,OO_PI,INV_IO,updated\nNAB,8.5,9.45,1/12/2026\nANZ,8.6,,22/12/2026\n");
+    assert.deepEqual(run(folder), [
+      { brand: "NATIONAL AUSTRALIA BANK", updated: "2026-12-01", kinds: [{ kind: "INV_IO", change: 0.1, on: "2026-12-22", count: 1, rate: 9.45 }] },
+      { brand: "Westpac", updated: "2026-12-01", source: "https://example.com/w", kinds: [{ kind: "OO_PI", change: -0.25, on: "2026-12-22", count: 1, rate: 8.77 }] },
+    ]);
+    writeFileSync(join(folder, "reference-rates.json"), "not json");
+    assert.deepEqual(run(folder).map((entry) => entry.brand), ["NATIONAL AUSTRALIA BANK"]);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+  // With no folder named it reads the repository's own site/data.
+  assert.ok(Array.isArray(JSON.parse(execFileSync(process.execPath, [script], { encoding: "utf8" }))));
 });

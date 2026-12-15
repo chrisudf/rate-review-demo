@@ -898,6 +898,22 @@ export function entryMoves(moves, brand, entry) {
 }
 
 /**
+ * The entries of a table made before a recorded move of their lender's variable rates,
+ * by lender name: [{brand, updated, source?, kinds: [{kind, rate, change, on, count}]}],
+ * `rate` being the rate entered. For the shared table this is what the weekly notification
+ * lists (tools/shared-to-check.mjs).
+ */
+export function sharedToCheck(moves, table) {
+  return Object.keys(table ?? {})
+    .sort((a, b) => a.localeCompare(b))
+    .flatMap((brand) => {
+      const entry = table[brand];
+      const kinds = entryMoves(moves, brand, entry).map((moved) => ({ ...moved, rate: entry[moved.kind] }));
+      return kinds.length ? [{ brand, updated: entry.updated, ...(entry.source ? { source: entry.source } : {}), kinds }] : [];
+    });
+}
+
+/**
  * The moves recorded in the last `days` days, newest first, then by lender:
  * [{brand, on, since, kinds: {OO_PI: -0.25, ...}}]. The lenders whose reference rates are
  * worth looking up again, whether or not a table has them.

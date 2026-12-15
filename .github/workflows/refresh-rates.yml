@@ -95,7 +95,12 @@ jobs:
             git push
           fi
 
-      # Last, and allowed to fail: telling people must never stop the data being published.
+      # From here on, allowed to fail: telling people must never stop the data being published.
+      - name: Which shared reference rates the moves touch
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        run: node tools/shared-to-check.mjs > "$RUNNER_TEMP/shared-to-check.json"
+
       # An issue goes by email to whoever watches this repository's issues.
       - name: Tell watchers which lenders moved their variable rates
         if: steps.diff.outputs.changed == 'true'
@@ -105,7 +110,8 @@ jobs:
         run: |
           previous="$RUNNER_TEMP/previous.json"
           python -m rates.notify site/data/rates.json --previous "$previous" \
-            --site https://chrisudf.github.io/rate-review/ > "$RUNNER_TEMP/moves.md"
+            --site https://chrisudf.github.io/rate-review/ \
+            --shared "$RUNNER_TEMP/shared-to-check.json" > "$RUNNER_TEMP/moves.md"
           if [ ! -s "$RUNNER_TEMP/moves.md" ]; then
             echo "no lender moved its variable rates together"
             exit 0

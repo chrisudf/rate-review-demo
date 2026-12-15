@@ -366,7 +366,13 @@ When the refresh records lenders moving their variable rates together, its last 
 an issue in this repository: "Variable rates moved: Westpac (refresh of 2026-12-22)", with
 a table of the lenders, the change for each kind of loan and the two refresh days. GitHub
 sends a new issue to everyone watching the repository's issues, so to be told, use Watch,
-then Custom, then Issues. The same table is in the run's summary on the Actions tab. The
+then Custom, then Issues. The same table is in the run's summary on the Actions tab. Under
+it the issue lists the entries of the shared reference rate tables that these lenders have
+and that were made before the move, one kind of loan a line, with the rate entered and
+where it would be if it moved with the lender's variable rates. That list comes from
+`node tools/shared-to-check.mjs`, which runs the page's own code over `site/data/`, so the
+issue names exactly the entries the page marks "check". Entries only in someone's browser
+cannot be listed. The
 text comes from `python -m rates.notify NEW.json --previous OLD.json`, which prints nothing
 when there is no move the file before did not have, so a second run on a day opens no
 second issue. The step is allowed to fail: with issues turned off for the repository the
