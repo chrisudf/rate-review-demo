@@ -61,6 +61,12 @@ class NameLvrTest(unittest.TestCase):
         self.assertEqual(name_lvr("Home Loan up to 70% LVR"), (None, 70.0))
         self.assertEqual(name_lvr("Basic Home Loan"), (None, None))
 
+    def test_above_prefixes_are_floors(self):
+        self.assertEqual(name_lvr("CLASSIC HOME LOAN VARIABLE >90 LVR PI"), (90.01, None))
+        self.assertEqual(name_lvr("Home Loan above 80% LVR"), (80.01, None))
+        self.assertEqual(name_lvr("Home Loan over 80 LVR"), (80.01, None))
+        self.assertEqual(name_lvr("Home Loan <=80 LVR"), (None, 80.0))
+
 
 class ProductRowsTest(unittest.TestCase):
     def test_variable_row_converted_to_percent(self):
@@ -77,6 +83,15 @@ class ProductRowsTest(unittest.TestCase):
         tiers = [{"name": "LVR", "unitOfMeasure": "PERCENT", "minimumValue": "60", "maximumValue": "80"}]
         (row,) = product_rows("Bank A", product(rates=[rate(tiers=tiers)]))
         self.assertEqual((row["lvrMin"], row["lvrMax"]), (60.0, 80.0))
+
+    def test_lvr_tier_scale_decided_per_tier(self):
+        # Woolworths Team Bank publishes "1"-"80": 1 is a percentage, not 100%.
+        tiers = [{"unitOfMeasure": "PERCENT", "minimumValue": "1", "maximumValue": "80"}]
+        (row,) = product_rows("Bank A", product(rates=[rate(tiers=tiers)]))
+        self.assertEqual((row["lvrMin"], row["lvrMax"]), (1.0, 80.0))
+        tiers = [{"unitOfMeasure": "PERCENT", "minimumValue": "0.8001", "maximumValue": None}]
+        (row,) = product_rows("Bank A", product(rates=[rate(tiers=tiers)]))
+        self.assertEqual((row["lvrMin"], row["lvrMax"]), (80.01, None))
 
     def test_lvr_from_name_only_when_no_tier(self):
         (row,) = product_rows("Bank A", product(name="Momentum 60-80LVR"))
@@ -106,6 +121,11 @@ class ProductRowsTest(unittest.TestCase):
             product(name="3 Year Fixed Rate Home Loan", rates=[rate(), rate(lendingRateType="FIXED", additionalValue="P3Y")]),
         )
         self.assertEqual([r["type"] for r in rows], ["FIXED"])
+        rows = product_rows(
+            "Bank A",
+            product(name="Fixed or Variable Home Loan", rates=[rate(), rate(lendingRateType="FIXED", additionalValue="P3Y")]),
+        )
+        self.assertEqual(sorted(r["type"] for r in rows), ["FIXED", "VARIABLE"])
 
     def test_skips_discounts_bad_rates_and_excluded_brands(self):
         rows = product_rows(

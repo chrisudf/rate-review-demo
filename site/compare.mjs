@@ -109,8 +109,31 @@ export function checkLoan(rows, loan, { limit = 10 } = {}) {
   };
 }
 
-const PURPOSES = { oo: "OO", "owner occupied": "OO", owner: "OO", inv: "INV", investment: "INV", investor: "INV" };
-const REPAYMENTS = { pi: "PI", "p&i": "PI", "principal and interest": "PI", io: "IO", "interest only": "IO" };
+// Keys are squashed: lower case, punctuation and runs of spaces -> one space ("Owner-Occupied" -> "owner occupied").
+const PURPOSES = {
+  oo: "OO",
+  ooc: "OO",
+  owner: "OO",
+  "owner occupied": "OO",
+  "owner occupier": "OO",
+  "owner occ": "OO",
+  inv: "INV",
+  investment: "INV",
+  investor: "INV",
+};
+const REPAYMENTS = {
+  pi: "PI",
+  "p i": "PI",
+  "principal and interest": "PI",
+  "principal interest": "PI",
+  io: "IO",
+  "i o": "IO",
+  "interest only": "IO",
+};
+// Rates below this are almost certainly fractions (0.0689 typed for 6.89%).
+const MIN_RATE_PCT = 1;
+// Gaps are differences of two-decimal rates; this absorbs float noise like 0.2499999999999991.
+const GAP_EPSILON = 1e-9;
 
 /** CSV text -> array of objects keyed by lower-case header. Handles quoted fields. */
 export function parseCsv(text) {
@@ -142,7 +165,14 @@ export function parseCsv(text) {
   record.push(field);
   if (record.some((f) => f.trim() !== "")) records.push(record);
   if (!records.length) return [];
-  const header = records[0].map((h) => h.trim().toLowerCase());
+  // "Years Left", "LVR %" -> "years_left", "lvr"
+  const header = records[0].map((h) =>
+    h
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, ""),
+  );
   return records.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
@@ -161,13 +191,13 @@ export function toLoan(rec, brandNames) {
     rate: num(rec.rate),
     years: num(rec.years_left ?? rec.years),
     lvr: num(rec.lvr),
-    purpose: PURPOSES[String(rec.purpose ?? "").toLowerCase().trim()] ?? null,
-    repayment: REPAYMENTS[String(rec.repayment ?? "").toLowerCase().trim()] ?? null,
+    purpose: PURPOSES[squash(rec.purpose)] ?? null,
+    repayment: REPAYMENTS[squash(rec.repayment)] ?? null,
     type: "VARIABLE",
   };
   const problems = [];
   if (!(loan.balance > 0)) problems.push("balance");
-  if (!(loan.rate > 0 && loan.rate < 20)) problems.push("rate");
+  if (!(loan.rate >= MIN_RATE_PCT && loan.rate < 20)) problems.push("rate (as a percentage, e.g. 6.89)");
   if (!(loan.years > 0)) problems.push("years_left");
   if (!loan.purpose) problems.push("purpose");
   if (!loan.repayment) problems.push("repayment");
@@ -188,13 +218,17 @@ export function scanBook(records, rows, brandNames, { threshold = 0.25 } = {}) {
     if (!best) return { loan, status: "none", note: "no matching published rate", annual: 0 };
     let status = "ok";
     let target = best;
-    if (atLender && atLender.gap >= threshold) {
+    if (atLender && atLender.gap >= threshold - GAP_EPSILON) {
       status = "reprice";
       target = atLender;
-    } else if (best.gap >= threshold) {
+    } else if (best.gap >= threshold - GAP_EPSILON) {
       status = "refinance";
     }
-    const note = loan.lenderInput && !loan.lender ? `no published rates for "${loan.lenderInput}" in this data` : "";
+    const notes = [];
+    if (loan.lenderInput && !loan.lender) notes.push(`no published rates for "${loan.lenderInput}" in this data`);
+    // Without an LVR every tier matches, so the target may be a low-LVR rate the client can't get.
+    if (loan.lvr == null && status !== "ok") notes.push("LVR unknown: target assumes the best LVR tier");
+    const note = notes.join("; ");
     return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, note };
   });
   const order = { reprice: 0, refinance: 1, ok: 2, none: 3, error: 4 };

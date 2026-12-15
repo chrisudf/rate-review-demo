@@ -112,6 +112,35 @@ test("toLoan validates fields and names what is wrong", () => {
   assert.match(bad.error, /purpose/);
 });
 
+test("parseCsv normalises header spelling", () => {
+  const [rec] = parseCsv("Client,Years Left,LVR %,Purpose\nA,25,70,Owner-Occupied\n");
+  assert.deepEqual(Object.keys(rec), ["client", "years_left", "lvr", "purpose"]);
+  const loan = toLoan({ ...rec, balance: "1", rate: "6", repayment: "P & I" }, BRANDS);
+  assert.equal(loan.error, undefined);
+  assert.equal(loan.purpose, "OO");
+  assert.equal(loan.repayment, "PI");
+});
+
+test("toLoan rejects a rate typed as a fraction", () => {
+  const loan = toLoan({ balance: "500000", rate: "0.0689", years_left: "25", purpose: "OO", repayment: "PI" }, BRANDS);
+  assert.match(loan.error, /rate/);
+});
+
+test("scanBook flags a gap exactly equal to the threshold despite float noise", () => {
+  const rows = [row({ brand: "Westpac", rate: 6.64 })];
+  const base = { client: "x", lender: "Westpac", balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const [res] = scanBook([{ ...base, rate: "6.89" }], rows, ["Westpac"], { threshold: 0.25 });
+  assert.equal(res.status, "reprice");
+});
+
+test("scanBook warns when LVR is missing", () => {
+  const rows = [row({ brand: "Cheap", rate: 6.0, lvrMin: 0, lvrMax: 60 })];
+  const base = { client: "x", lender: "", balance: "500000", years_left: "25", purpose: "OO", repayment: "PI" };
+  const [res] = scanBook([{ ...base, rate: "7" }], rows, ["Cheap"]);
+  assert.equal(res.status, "refinance");
+  assert.match(res.note, /LVR unknown/);
+});
+
 test("scanBook flags reprice before refinance and sorts by saving", () => {
   const rows = [
     row({ brand: "Westpac", rate: 6.5 }),
