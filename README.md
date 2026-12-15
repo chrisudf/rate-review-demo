@@ -192,9 +192,16 @@ the reference rates worth looking up again. Entering the rate again clears the f
 
 This is a hint, not a reading of the reference rate. Published variable rates are the rates
 for new customers; a lender can move them all and leave its reference rate alone, or move
-the reference rate and absorb it in the discounts. A lender that was unreachable for a
-refresh is not compared that week or the next. The record starts empty and fills from the
-first refresh after this is merged.
+the reference rate and absorb it in the discounts. The record starts empty and fills from
+the first refresh after this is merged.
+
+A lender that cannot be reached has no rates that week, so there would be nothing to compare
+when it comes back. The build keeps that lender's last variable rates in `rates.json` under
+`held`, with the day they were seen, and compares against them when the lender returns; the
+move is then recorded with that earlier day as `since` ("15 Dec 2026 to 5 Jan 2027" in the
+list). Rates are held only for a lender whose fetch failed, not for one that withdrew its
+products, and for at most 180 days (`HOLD_DAYS`). The page does not use held rates: a
+lender that is down still has no rows to compare a loan with.
 
 #### Break cost estimate
 

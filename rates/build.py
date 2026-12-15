@@ -6,7 +6,8 @@
 
 The file being replaced is read first: comparing it with the new rates shows which lenders
 moved their variable rates together since (see rates/moves.py), and its record of earlier
-moves is carried into the new file.
+moves is carried into the new file. The last variable rates of a lender that could not be
+reached are held in the file too, so a move is still seen when the lender is back.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cdr
-from .moves import merge_moves, rate_moves
+from .moves import earlier_rows, hold_rates, merge_moves, rate_moves
 from .normalize import fee_key, has_offset, product_cashback, product_fees, product_rows
 
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "site" / "data" / "rates.json"
@@ -57,12 +58,17 @@ def build(raw: list[dict], fetched_at: str, previous: dict | None = None) -> dic
         )
     since = previous.get("fetchedAt") if previous else None
     since = since[:10] if isinstance(since, str) else None
+    # A lender the build before could not reach is compared with the rates held for it.
+    old_rows, held_days = earlier_rows(previous)
     moves = merge_moves(
         previous.get("moves") if previous else None,
-        rate_moves(previous.get("rows") or [], rows) if previous else {},
+        rate_moves(old_rows, rows),
         fetched_at[:10],
         since,
+        since_by=held_days,
     )
+    unreachable = {entry["brand"] for entry in raw if entry.get("error")}
+    held = hold_rates(previous, rows, unreachable, fetched_at[:10])
     return {
         "fetchedAt": fetched_at,
         "source": "Consumer Data Right public product reference data",
@@ -71,6 +77,7 @@ def build(raw: list[dict], fetched_at: str, previous: dict | None = None) -> dic
         "offset": sorted(set(offset)),
         "cashback": cashback,
         "moves": moves,
+        "held": held,
         "rows": rows,
     }
 
@@ -128,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
         print("no earlier build to compare with: no variable rate moves recorded", file=sys.stderr)
     elif moved:
         print(f"moved their variable rates together ({len(moved)}): {', '.join(moved)}", file=sys.stderr)
+    if data["held"]:
+        print(f"holding the last variable rates of ({len(data['held'])}): {', '.join(data['held'])}", file=sys.stderr)
     return 0
 
 

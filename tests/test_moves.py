@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from rates.build import build, main, read_previous
-from rates.moves import merge_moves, rate_moves
+from rates.moves import earlier_rows, hold_rates, merge_moves, rate_moves
 
 
 def row(product, rate, purpose="OO", repayment="PI", brand="Zed Bank", kind="VARIABLE", lvr=(0.0, 80.0)):
@@ -101,6 +101,12 @@ class MergeMovesTest(unittest.TestCase):
         self.assertEqual(merge_moves(None, {}, "2026-12-22", None), {})
         self.assertEqual(merge_moves(["x"], {"Zed Bank": {"OO_PI": 0.1}}, "2026-12-22", None), {"Zed Bank": [{"on": "2026-12-22", "OO_PI": 0.1}]})
 
+    def test_a_lender_compared_with_held_rates_has_its_own_earlier_day(self):
+        found = {"Zed Bank": {"OO_PI": -0.25}, "Aaa": {"OO_PI": -0.25}}
+        merged = merge_moves(None, found, "2026-12-29", "2026-12-22", since_by={"Zed Bank": "2026-12-15"})
+        self.assertEqual(merged["Zed Bank"][0]["since"], "2026-12-15")
+        self.assertEqual(merged["Aaa"][0]["since"], "2026-12-22")
+
 
 def product(name, rate):
     return {
@@ -113,6 +119,64 @@ def product(name, rate):
 
 def raw(shift=0.0):
     return [{"brand": "Zed Bank", "error": None, "products": [product(f"p{n}", round(base + shift, 2)) for n, base in enumerate([6.09, 6.24, 6.39])]}]
+
+
+def down(error="HTTP 502"):
+    return [{"brand": "Zed Bank", "error": error, "products": []}]
+
+
+class HoldRatesTest(unittest.TestCase):
+    def test_an_unreachable_lender_keeps_its_last_rates_until_it_is_back(self):
+        first = build(raw(), "2026-12-15T06:00:00+00:00")
+        self.assertEqual(first["held"], {})
+        second = build(down(), "2026-12-22T06:00:00+00:00", first)
+        self.assertEqual(second["rows"], [])
+        self.assertEqual(second["held"]["Zed Bank"]["on"], "2026-12-15")
+        self.assertEqual(
+            second["held"]["Zed Bank"]["rows"][0],
+            {"productId": "p0", "purpose": "OO", "repayment": "PI", "lvrMin": None, "lvrMax": None, "balMin": None, "balMax": None, "rate": 6.09},
+        )
+        self.assertEqual(second["moves"], {})
+        # Still down a week later: the same rates, with the day they were seen.
+        third = build(down(), "2026-12-29T06:00:00+00:00", second)
+        self.assertEqual(third["held"], second["held"])
+        # Back, 0.25 lower: the move is seen, dated from the last build that had the lender.
+        fourth = build(raw(-0.25), "2027-01-05T06:00:00+00:00", third)
+        self.assertEqual(fourth["moves"], {"Zed Bank": [{"on": "2027-01-05", "since": "2026-12-15", "OO_PI": -0.25}]})
+        self.assertEqual(fourth["held"], {})
+        # Back with the same rates: nothing to record, nothing held.
+        same = build(raw(), "2027-01-05T06:00:00+00:00", third)
+        self.assertEqual((same["moves"], same["held"]), ({}, {}))
+
+    def test_what_is_not_held(self):
+        first = build(raw(), "2026-12-15T06:00:00+00:00")
+        # No error: the lender withdrew its rates, it did not fail.
+        self.assertEqual(build(down(error=None), "2026-12-22T06:00:00+00:00", first)["held"], {})
+        # Never had rates.
+        self.assertEqual(build(down(), "2026-12-22T06:00:00+00:00", build(down(), "2026-12-15T06:00:00+00:00"))["held"], {})
+        self.assertEqual(build(down(), "2026-12-15T06:00:00+00:00")["held"], {})
+        # An error on one product, the rest fetched: the lender has rates, so nothing is held.
+        partial = [{**raw()[0], "error": "detail p9: HTTP 500"}]
+        self.assertEqual(build(partial, "2026-12-22T06:00:00+00:00", first)["held"], {})
+        # Fixed rates are not part of it.
+        rows = [row("a", 6.1), row("f", 5.9, kind="FIXED")]
+        held = hold_rates({"fetchedAt": "2026-12-15T06:00:00+00:00", "rows": rows}, [], {"Zed Bank"}, "2026-12-22")
+        self.assertEqual([r["productId"] for r in held["Zed Bank"]["rows"]], ["a"])
+
+    def test_rates_are_held_for_180_days(self):
+        held = {"Zed Bank": {"on": "2026-06-30", "rows": [{"productId": "a", "purpose": "OO", "repayment": "PI", "rate": 6.1}]}}
+        previous = {"fetchedAt": "2026-12-15T06:00:00+00:00", "rows": [], "held": held}
+        kept = hold_rates(previous, [], {"Zed Bank"}, "2026-12-22")  # day 175
+        self.assertEqual((kept["Zed Bank"]["on"], kept["Zed Bank"]["rows"][0]["rate"]), ("2026-06-30", 6.1))
+        self.assertEqual(hold_rates(previous, [], {"Zed Bank"}, "2026-12-29"), {})  # day 182
+
+    def test_held_rates_that_cannot_be_read_are_ignored(self):
+        for held in ("x", {"Zed Bank": "x"}, {"Zed Bank": {"on": "soon", "rows": [{"rate": 6}]}}, {"Zed Bank": {"on": "2026-12-15", "rows": ["x"]}}):
+            self.assertEqual(earlier_rows({"rows": [], "held": held}), ([], {}))
+        # Held rates are set aside once the lender has rates of its own again.
+        previous = {"rows": [row("a", 6.1)], "held": {"Zed Bank": {"on": "2026-12-01", "rows": [{"productId": "a", "rate": 6.6}]}}}
+        self.assertEqual(earlier_rows(previous), ([row("a", 6.1)], {}))
+        self.assertEqual(earlier_rows(None), ([], {}))
 
 
 class BuildMovesTest(unittest.TestCase):
