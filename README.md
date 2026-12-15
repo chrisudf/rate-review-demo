@@ -111,9 +111,25 @@ and both tabs use it for that lender's loans. A rate on the row wins over the ta
 kind of loan never borrows another's rate, and with neither the estimate stands and the note
 asks for the reference rate.
 
-Lenders do not publish reference rates in the data, so the tool cannot look one up, and the
-table is yours to keep: it is saved in the browser (`localStorage`), not in the repository
-and not shared with anyone. A reference rate moves with every rate change, so each entry
+Lenders do not publish reference rates in the data, so the tool cannot look one up. There
+are two tables, and your own wins for the same lender and kind of loan:
+
+- yours, entered on the page and saved in the browser (`localStorage`), shared with no one;
+- `site/data/reference-rates.json` in this repository, for everyone who opens the site. It
+  is kept by hand and ships empty. An entry looks like
+
+      "lenders": {
+        "Westpac": { "OO_PI": 8.77, "INV_IO": 9.60, "updated": "2026-12-15",
+                     "source": "https://www.example.com/rates" }
+      }
+
+  with the lender's name as it appears in `rates.json`, any of `OO_PI`, `OO_IO`, `INV_PI`,
+  `INV_IO` in percent, the day the rate was checked and, optionally, the page it came from.
+  The tests refuse a file with a rate that is not a percentage, a date that is not
+  `YYYY-MM-DD` or a key they do not know; the weekly refresh does not touch the file and
+  publishes it with the rest of `site/`. A note that used it says "shared reference rate of
+  2026-12-15".
+ A reference rate moves with every rate change, so each entry
 carries the day it was entered and the note repeats it ("reference rate listed
 2026-12-15"). Take the rate from the lender's most recent letter or its website.
 

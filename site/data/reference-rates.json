@@ -1,0 +1,4 @@
+{
+  "about": "Lenders' reference rates, kept by hand: the CDR data does not carry them. Keys of \"lenders\" are brand names as in rates.json; each entry gives OO_PI, OO_IO, INV_PI and/or INV_IO in percent, the day it was checked as \"updated\" (YYYY-MM-DD) and optionally the page it came from as \"source\". See README, \"Revert rate from the contract\".",
+  "lenders": {}
+}

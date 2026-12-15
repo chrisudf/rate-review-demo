@@ -625,28 +625,83 @@ export const REFERENCE_KINDS = [
   ["INV_IO", "Investment IO"],
 ];
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const referenceRate = (v) => typeof v === "number" && v >= MIN_RATE_PCT && v < 20;
+
 /**
- * A lender's reference rate for a loan, from the user's own table
- * ({brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated?: "2026-12-15"}}): {rate, updated}, or
- * null. Lenders do not publish these in the data. Each kind of loan has its own reference
- * rate, so one kind never stands in for another.
+ * A table of reference rates with everything unusable dropped: rates that are not
+ * percentages, lenders left with no rate, dates that are not "YYYY-MM-DD" (kept as null).
+ * The shape is {brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated, source?}}; it is what the
+ * browser stores and what site/data/reference-rates.json holds under "lenders".
  */
-export function referenceFor(references, loan) {
-  const entry = loan?.lender ? references?.[loan.lender] : null;
-  const rate = entry?.[`${loan.purpose}_${loan.repayment}`];
-  return rate >= MIN_RATE_PCT && rate < 20 ? { rate, updated: entry.updated ?? null } : null;
+export function cleanReferences(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out = {};
+  for (const [brand, entry] of Object.entries(value)) {
+    const kept = {};
+    for (const [kind] of REFERENCE_KINDS) if (referenceRate(entry?.[kind])) kept[kind] = entry[kind];
+    if (!Object.keys(kept).length) continue;
+    kept.updated = typeof entry.updated === "string" && ISO_DAY.test(entry.updated) && parseDate(entry.updated) != null ? entry.updated : null;
+    if (typeof entry.source === "string" && /^https?:\/\//.test(entry.source)) kept.source = entry.source;
+    out[brand] = kept;
+  }
+  return out;
+}
+
+/** What cleanReferences would drop from a hand-written table, one line each; empty when it is fine. */
+export function referenceProblems(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return ['"lenders" is not an object'];
+  const kinds = new Set(REFERENCE_KINDS.map(([kind]) => kind));
+  const problems = [];
+  for (const [brand, entry] of Object.entries(value)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      problems.push(`${brand}: not an object`);
+      continue;
+    }
+    for (const [key, v] of Object.entries(entry)) {
+      if (kinds.has(key)) {
+        if (!referenceRate(v)) problems.push(`${brand}: ${key} is not a percentage such as 8.77`);
+      } else if (key === "updated") {
+        if (typeof v !== "string" || !ISO_DAY.test(v) || parseDate(v) == null) problems.push(`${brand}: updated is not a date such as 2026-12-15`);
+      } else if (key === "source") {
+        if (typeof v !== "string" || !/^https?:\/\//.test(v)) problems.push(`${brand}: source is not a web address`);
+      } else {
+        problems.push(`${brand}: unknown key ${key}`);
+      }
+    }
+    if (![...kinds].some((kind) => kind in entry)) problems.push(`${brand}: no rate`);
+    if (!("updated" in entry)) problems.push(`${brand}: no "updated" date`);
+  }
+  return problems;
+}
+
+/**
+ * A lender's reference rate for a loan: {rate, updated}, or null. It is looked up in the
+ * user's own table first, then in `shared`, the table kept in the repository (the result
+ * then has `shared: true`). Lenders do not publish these in the data. Each kind of loan has
+ * its own reference rate, so one kind never stands in for another.
+ */
+export function referenceFor(references, loan, shared = null) {
+  if (!loan?.lender) return null;
+  const kind = `${loan.purpose}_${loan.repayment}`;
+  const own = references?.[loan.lender];
+  if (referenceRate(own?.[kind])) return { rate: own[kind], updated: own.updated ?? null };
+  const kept = shared?.[loan.lender];
+  return referenceRate(kept?.[kind]) ? { rate: kept[kind], updated: kept.updated ?? null, shared: true } : null;
 }
 
 /**
  * readRevert for a loan. A margin with no reference rate beside it ("SVR less 1.20%") takes
- * the lender's from `references` (see referenceFor); the result then carries `listed`, the
- * day that rate was entered (or true when the entry has no date).
+ * the lender's from `references` or `shared` (see referenceFor); the result then carries
+ * `listed`, the day that rate was entered (or true when the entry has no date), and
+ * `shared: true` when it came from the shared table.
  */
-export function contractRevert(text, { reference = null, loan = null, references = null } = {}) {
+export function contractRevert(text, { reference = null, loan = null, references = null, shared = null } = {}) {
   const revert = readRevert(text, reference);
   if (!revert || revert.rate != null || reference != null) return revert;
-  const listed = referenceFor(references, loan);
-  return listed ? { ...readRevert(text, listed.rate), listed: listed.updated ?? true } : revert;
+  const listed = referenceFor(references, loan, shared);
+  if (!listed) return revert;
+  return { ...readRevert(text, listed.rate), listed: listed.updated ?? true, ...(listed.shared ? { shared: true } : {}) };
 }
 
 /** "8.77% less 1.20" for a reference rate and a margin below it; "plus" for a loading. */
@@ -658,13 +713,13 @@ export const marginText = (reference, margin) =>
  * (`loan.revertRate`, from the lender's letter or the loan contract), else the estimate.
  * Same shape as estimateRevertRate, with `contract: true` and no range when it is the
  * client's own figure, plus `reference` and `margin` when the contract gave it that way and
- * `listed` when the reference rate came from the user's table.
+ * `listed` when the reference rate came from a table (`shared` too when it was the shared one).
  * A contract rate needs no lender in the data.
  */
 export function rollRate(rows, loan, fees = null) {
   if (loan.revertRate > 0) {
     const basis = loan.revertReference != null ? { reference: loan.revertReference, margin: loan.revertMargin } : {};
-    const listed = loan.revertListed ? { listed: loan.revertListed } : {};
+    const listed = loan.revertListed ? { listed: loan.revertListed, ...(loan.revertShared ? { shared: true } : {}) } : {};
     return { low: loan.revertRate, high: loan.revertRate, count: 0, contract: true, ...basis, ...listed };
   }
   return estimateRevertRate(rows, loan, fees);
@@ -877,9 +932,10 @@ export function readStay(text) {
 
 /**
  * Validate one CSV row into a loan, or return {error}. `references` is the user's table of
- * lenders' reference rates, for a revert rate given as a margin alone.
+ * lenders' reference rates and `shared` the repository's, for a revert rate given as a
+ * margin alone.
  */
-export function toLoan(rec, brandNames, references = null) {
+export function toLoan(rec, brandNames, references = null, shared = null) {
   const given = (v) => String(v ?? "").trim() !== "";
   const reference = given(rec.reference_rate) ? num(rec.reference_rate) : null;
   const loan = {
@@ -902,11 +958,12 @@ export function toLoan(rec, brandNames, references = null) {
   // Optional columns: the rate the contract rolls to, as a figure or as a margin off the
   // lender's reference rate ("8.77 less 1.20", or "SVR less 1.20" with a reference_rate
   // column or the lender in the reference rates table).
-  const revert = contractRevert(rec.revert_rate, { reference, loan, references });
+  const revert = contractRevert(rec.revert_rate, { reference, loan, references, shared });
   loan.revertRate = revert?.rate ?? null;
   loan.revertReference = revert?.reference ?? null;
   loan.revertMargin = revert?.margin ?? null;
   loan.revertListed = revert?.listed ?? null;
+  loan.revertShared = revert?.shared ?? false;
   const problems = [];
   if (!(loan.balance > 0)) problems.push("balance");
   if (!(loan.rate >= MIN_RATE_PCT && loan.rate < 20)) problems.push("rate (as a percentage, e.g. 6.89)");
@@ -968,12 +1025,13 @@ export function scanBook(
     cashbackChannel = "direct",
     stayMonths = null,
     references = null,
+    sharedReferences = null,
     minBreakGain = 500,
   } = {},
 ) {
   const now = dayOf(today);
   const results = records.map((rec) => {
-    const loan = toLoan(rec, brandNames, references);
+    const loan = toLoan(rec, brandNames, references, sharedReferences);
     if (loan.error) return { loan, status: "error", note: loan.error, annual: 0 };
     const daysLeft = loan.fixedUntil == null ? null : loan.fixedUntil - now;
     // A fixed term with longer to run than the window: leaving means paying a break cost.
@@ -1061,7 +1119,12 @@ export function scanBook(
       }
       if (revert?.contract) {
         const basis = revert.reference != null ? `: ${marginText(revert.reference, revert.margin)}` : "";
-        const listed = !revert.listed ? "" : `, reference rate listed${typeof revert.listed === "string" ? ` ${revert.listed}` : ""}`;
+        const day = typeof revert.listed === "string" ? revert.listed : "";
+        const listed = !revert.listed
+          ? ""
+          : revert.shared
+            ? `, shared reference rate${day ? ` of ${day}` : ""}`
+            : `, reference rate listed${day ? ` ${day}` : ""}`;
         notes.push(`rolls to ${revert.low.toFixed(2)}% (contract${basis}${listed})`);
       } else if (revert) {
         const range = revert.low === revert.high ? `${revert.low.toFixed(2)}%` : `${revert.low.toFixed(2)}–${revert.high.toFixed(2)}%`;

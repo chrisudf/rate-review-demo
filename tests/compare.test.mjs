@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   applyColumns,
@@ -7,6 +8,7 @@ import {
   cashbackTier,
   checkFixedLoan,
   checkLoan,
+  cleanReferences,
   comparisonRate,
   contractRevert,
   dayOf,
@@ -33,6 +35,7 @@ import {
   readRevert,
   readStay,
   referenceFor,
+  referenceProblems,
   repayText,
   resolveLender,
   rollRate,
@@ -1291,4 +1294,78 @@ test("a client's own expected stay wins over the figure for the whole book", () 
 
   const [exported] = parseCsv("Client,Expected Stay\nA,6\n");
   assert.equal(mapColumns(Object.keys(exported)).stay_months, "expected_stay");
+});
+
+test("the shared reference rates stand in where the user's own table has none", () => {
+  const own = { Westpac: { OO_PI: 8.77, updated: "2026-12-15" } };
+  const shared = {
+    Westpac: { OO_PI: 8.5, INV_IO: 9.6, updated: "2026-11-01", source: "https://example.com/rates" },
+    CommBank: { OO_PI: 8.9, updated: null },
+  };
+  const loan = { lender: "Westpac", purpose: "OO", repayment: "PI" };
+  assert.deepEqual(referenceFor(own, loan, shared), { rate: 8.77, updated: "2026-12-15" }); // the user's own wins
+  assert.deepEqual(referenceFor(own, { ...loan, purpose: "INV", repayment: "IO" }, shared), { rate: 9.6, updated: "2026-11-01", shared: true });
+  assert.deepEqual(referenceFor(null, loan, shared), { rate: 8.5, updated: "2026-11-01", shared: true });
+  assert.deepEqual(referenceFor(own, { ...loan, lender: "CommBank" }, shared), { rate: 8.9, updated: null, shared: true });
+  assert.equal(referenceFor(own, { ...loan, repayment: "IO" }, shared), null);
+  assert.deepEqual(referenceFor(own, loan), { rate: 8.77, updated: "2026-12-15" }); // no shared table: as before
+
+  assert.deepEqual(contractRevert("SVR less 1.20%", { loan: { ...loan, purpose: "INV", repayment: "IO" }, references: own, shared }), {
+    rate: 8.4, reference: 9.6, margin: 1.2, listed: "2026-11-01", shared: true,
+  });
+  assert.deepEqual(contractRevert("SVR less 1.20%", { loan: { ...loan, lender: "CommBank" }, shared }), {
+    rate: 7.7, reference: 8.9, margin: 1.2, listed: true, shared: true,
+  });
+  assert.deepEqual(contractRevert("SVR less 1.20%", { loan, references: own, shared }), { rate: 7.57, reference: 8.77, margin: 1.2, listed: "2026-12-15" });
+
+  const today = new Date(2027, 0, 15);
+  const rows = [row({ brand: "Westpac", productId: "v", rate: 6.5 }), row({ brand: "CommBank", productId: "c", rate: 6.6 })];
+  const base = { balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI", fixed_until: "2027-03-01", rate: "5.9", revert_rate: "SVR less 1.20%" };
+  const records = [{ ...base, client: "own", lender: "Westpac" }, { ...base, client: "shared", lender: "CBA" }];
+  const by = Object.fromEntries(
+    scanBook(records, rows, ["Westpac", "CommBank"], { today, references: own, sharedReferences: shared }).map((r) => [r.loan.client, r]),
+  );
+  assert.match(by.own.note, /rolls to 7\.57% \(contract: 8\.77% less 1\.20, reference rate listed 2026-12-15\)/);
+  assert.match(by.shared.note, /rolls to 7\.70% \(contract: 8\.90% less 1\.20, shared reference rate\)/);
+  assert.equal(by.shared.revert.shared, true);
+  assert.equal(by.own.revert.shared, undefined);
+  const dated = scanBook([records[0]], rows, ["Westpac"], { today, sharedReferences: shared })[0];
+  assert.match(dated.note, /rolls to 7\.30% \(contract: 8\.50% less 1\.20, shared reference rate of 2026-11-01\)/);
+});
+
+test("a hand-written reference rate table is cleaned, and its faults are named", () => {
+  const written = {
+    Westpac: { OO_PI: 8.77, INV_IO: 9.6, updated: "2026-12-15", source: "https://example.com/rates" },
+    "As text": { OO_PI: "8.77", updated: "2026-12-15" },
+    "As fraction": { OO_PI: 0.0877, INV_PI: 9.1, updated: "15/12/2026" },
+    Extra: { OO_PI: 8.1, updated: "2026-12-15", note: "from the app", source: "the branch" },
+    Empty: { updated: "2026-12-15" },
+    Undated: { OO_IO: 9.2 },
+    Listed: [8.77],
+  };
+  assert.deepEqual(cleanReferences(written), {
+    Westpac: { OO_PI: 8.77, INV_IO: 9.6, updated: "2026-12-15", source: "https://example.com/rates" },
+    "As fraction": { INV_PI: 9.1, updated: null },
+    Extra: { OO_PI: 8.1, updated: "2026-12-15" },
+    Undated: { OO_IO: 9.2, updated: null },
+  });
+  for (const junk of [null, undefined, "x", 3, []]) assert.deepEqual(cleanReferences(junk), {});
+  assert.deepEqual(referenceProblems({ Westpac: written.Westpac }), []);
+  assert.deepEqual(referenceProblems(written), [
+    "As text: OO_PI is not a percentage such as 8.77",
+    "As fraction: OO_PI is not a percentage such as 8.77",
+    "As fraction: updated is not a date such as 2026-12-15",
+    "Extra: unknown key note",
+    "Extra: source is not a web address",
+    "Empty: no rate",
+    'Undated: no "updated" date',
+    "Listed: not an object",
+  ]);
+  assert.deepEqual(referenceProblems([]), ['"lenders" is not an object']);
+});
+
+test("site/data/reference-rates.json is a table the page can read", () => {
+  const file = JSON.parse(readFileSync(new URL("../site/data/reference-rates.json", import.meta.url), "utf8"));
+  assert.deepEqual(referenceProblems(file.lenders), []);
+  assert.deepEqual(cleanReferences(file.lenders), file.lenders);
 });

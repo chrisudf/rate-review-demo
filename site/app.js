@@ -5,6 +5,7 @@ import {
   cashbackTier,
   checkFixedLoan,
   checkLoan,
+  cleanReferences,
   contractRevert,
   dayOf,
   displayName,
@@ -42,6 +43,8 @@ const PANEL_KEY = "rate-review.panel";
 // Lenders' reference rates as the user entered them: {brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated}}.
 let REFERENCES = {};
 const REFERENCES_KEY = "rate-review.references";
+// The same table as kept in the repository (data/reference-rates.json), for everyone who opens the site.
+let SHARED_REFERENCES = {};
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -170,13 +173,14 @@ function readLoan() {
   };
   // From the client's contract, as a figure, as "8.77 less 1.20", or as a margin alone when
   // the lender is in the reference rates table; blank to estimate it.
-  const revert = contractRevert(f.get("revertRate"), { loan, references: REFERENCES });
+  const revert = contractRevert(f.get("revertRate"), { loan, references: REFERENCES, shared: SHARED_REFERENCES });
   const rolls = revert?.rate >= 1 && revert.rate < 20;
   return {
     ...loan,
     revertRate: rolls ? revert.rate : null,
     revertReference: rolls ? (revert.reference ?? null) : null,
     revertListed: rolls ? (revert.listed ?? null) : null,
+    revertShared: rolls && Boolean(revert.shared),
     revertMargin: revert?.margin ?? null,
     revertUnread: String(f.get("revertRate") ?? "").trim() !== "" && !rolls, // typed, but not a rate
   };
@@ -235,7 +239,11 @@ function fixedParts(loan, fixed) {
           ? `If nothing is done at the end of the term, the loan rolls to ${range} (the rate entered from the contract${
               revert.reference != null ? `: ${marginText(revert.reference, revert.margin)}` : ""
             }${
-              !revert.listed ? "" : `, with the reference rate you entered${typeof revert.listed === "string" ? ` on ${shortDate(revert.listed)}` : ""}`
+              !revert.listed
+                ? ""
+                : `, with the reference rate ${revert.shared ? "from the shared file" : "you entered"}${
+                    typeof revert.listed === "string" ? `${revert.shared ? ", checked" : ""} on ${shortDate(revert.listed)}` : ""
+                  }`
             }).`
           : `If nothing is done at the end of the term, the loan is estimated to roll to ${range} (read from ${lender}'s comparison rates).`,
         ask ? ` Asking for ${pct(atLender.row.rate)} at rollover instead is worth about ${money.format(ask.annual)}/year.` : "",
@@ -572,15 +580,17 @@ function wirePanel() {
 
 function loadReferences() {
   try {
-    const saved = JSON.parse(localStorage.getItem(REFERENCES_KEY));
-    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
-    const out = {};
-    for (const [brand, entry] of Object.entries(saved)) {
-      const kept = {};
-      for (const [kind] of REFERENCE_KINDS) if (entry?.[kind] >= 1 && entry[kind] < 20) kept[kind] = entry[kind];
-      if (Object.keys(kept).length) out[brand] = { ...kept, updated: typeof entry.updated === "string" ? entry.updated : null };
-    }
-    return out;
+    return cleanReferences(JSON.parse(localStorage.getItem(REFERENCES_KEY)));
+  } catch {
+    return {};
+  }
+}
+
+/** The table that comes with the site. A site without the file, or with a broken one, has none. */
+async function loadSharedReferences() {
+  try {
+    const res = await fetch("data/reference-rates.json", { cache: "no-cache" });
+    return res.ok ? cleanReferences((await res.json())?.lenders) : {};
   } catch {
     return {};
   }
@@ -596,22 +606,26 @@ function saveReferences() {
 }
 
 function renderReferences() {
-  const brands = Object.keys(REFERENCES).sort((a, b) => displayName(a).localeCompare(displayName(b)));
-  $("#references-count").textContent = brands.length
-    ? `Reference rates: ${brands.length} lender${brands.length === 1 ? "" : "s"} entered`
-    : "Reference rates: none entered";
-  $("#references-table").hidden = !brands.length;
+  const byName = (a, b) => displayName(a).localeCompare(displayName(b));
+  const brands = Object.keys(REFERENCES).sort(byName);
+  const shared = Object.keys(SHARED_REFERENCES).sort(byName);
+  const entered = brands.length ? `${brands.length} lender${brands.length === 1 ? "" : "s"} entered` : "none entered";
+  $("#references-count").textContent = `Reference rates: ${entered}${shared.length ? `, ${shared.length} from the shared file` : ""}`;
+  $("#references-table").hidden = !brands.length && !shared.length;
+  const line = (brand, entry, last) =>
+    el(
+      "tr",
+      {},
+      el("td", {}, displayName(brand), BRANDS.includes(brand) ? "" : " (not in the data)"),
+      ...REFERENCE_KINDS.map(([kind]) => el("td", { class: "num" }, entry[kind] != null ? pct(entry[kind]) : "—")),
+      el("td", {}, entry.updated ? shortDate(entry.updated) : "—"),
+      el("td", {}, last),
+    );
   $("#references-table tbody").replaceChildren(
-    ...brands.map((brand) => {
-      const entry = REFERENCES[brand];
-      return el(
-        "tr",
-        {},
-        el("td", {}, displayName(brand)),
-        ...REFERENCE_KINDS.map(([kind]) => el("td", { class: "num" }, entry[kind] != null ? pct(entry[kind]) : "—")),
-        el("td", {}, entry.updated ? shortDate(entry.updated) : "—"),
-        el("td", {}, el("button", { type: "button", "data-remove": brand }, "Remove")),
-      );
+    ...brands.map((brand) => line(brand, REFERENCES[brand], el("button", { type: "button", "data-remove": brand }, "Remove"))),
+    ...shared.map((brand) => {
+      const source = SHARED_REFERENCES[brand].source;
+      return line(brand, SHARED_REFERENCES[brand], source ? el("a", { href: source, target: "_blank", rel: "noopener" }, "shared file") : "shared file");
     }),
   );
 }
@@ -689,6 +703,7 @@ function renderBook(records) {
     switchCost: switchCost(),
     ...cashbackOptions(),
     references: REFERENCES,
+    sharedReferences: SHARED_REFERENCES,
     fixedWindowDays,
     clawbackMonths,
   });
@@ -976,6 +991,7 @@ async function init() {
   PANEL = loadPanel();
   wirePanel();
   REFERENCES = loadReferences();
+  SHARED_REFERENCES = await loadSharedReferences();
   wireReferences();
 
   $("#loan-form").addEventListener("input", () => {
