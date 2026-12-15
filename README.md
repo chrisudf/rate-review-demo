@@ -105,9 +105,17 @@ Contracts often state the rate as the lender's reference rate less a margin. Wri
 way and the two are subtracted: `8.77 less 1.20`, `SVR 8.77% - 1.20%`, `1.20% off the SVR of
 8.77%` all give 7.57%, and the note shows the working ("rolls to 7.57% (contract: 8.77% less
 1.20)"). A margin alone (`SVR less 1.20%`) needs the reference rate from a `reference_rate`
-column; without one the estimate stands and the note asks for it. Lenders do not publish
-reference rates in the data, so the tool cannot look one up, and a reference rate moves:
-take it from the lender's most recent letter or its website.
+column, or from your own table: "Reference rates" at the top of the page takes a lender's
+reference rate for each kind of loan (owner occupied or investment, P&I or interest only),
+and both tabs use it for that lender's loans. A rate on the row wins over the table, one
+kind of loan never borrows another's rate, and with neither the estimate stands and the note
+asks for the reference rate.
+
+Lenders do not publish reference rates in the data, so the tool cannot look one up, and the
+table is yours to keep: it is saved in the browser (`localStorage`), not in the repository
+and not shared with anyone. A reference rate moves with every rate change, so each entry
+carries the day it was entered and the note repeats it ("reference rate listed
+2026-12-15"). Take the rate from the lender's most recent letter or its website.
 
 #### Break cost estimate
 

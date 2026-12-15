@@ -5,6 +5,7 @@ import {
   cashbackTier,
   checkFixedLoan,
   checkLoan,
+  contractRevert,
   dayOf,
   displayName,
   feeKey,
@@ -16,7 +17,7 @@ import {
   parseCsv,
   marginText,
   parseDate,
-  readRevert,
+  REFERENCE_KINDS,
   repayText,
   resolveLender,
   sameGroup,
@@ -38,6 +39,9 @@ let lastScan = [];
 // Lenders the broker can write loans with: a Set of brand names, or null for every lender.
 let PANEL = null;
 const PANEL_KEY = "rate-review.panel";
+// Lenders' reference rates as the user entered them: {brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated}}.
+let REFERENCES = {};
+const REFERENCES_KEY = "rate-review.references";
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -151,10 +155,7 @@ function breakEven(net, sameLender) {
 
 function readLoan() {
   const f = new FormData($("#loan-form"));
-  // From the client's contract, as a figure or as "8.77 less 1.20"; blank to estimate it.
-  const revert = readRevert(f.get("revertRate"));
-  const rolls = revert?.rate >= 1 && revert.rate < 20;
-  return {
+  const loan = {
     rate: parseFloat(f.get("rate")),
     balance: parseFloat(f.get("balance")),
     years: parseFloat(f.get("years")),
@@ -165,11 +166,19 @@ function readLoan() {
     annualFee: Math.max(0, parseFloat(f.get("annualFee")) || 0),
     offset: f.get("offset") === "on",
     fixedUntil: parseDate(f.get("fixedUntil")), // a day number, or null for a variable loan
+    type: "VARIABLE",
+  };
+  // From the client's contract, as a figure, as "8.77 less 1.20", or as a margin alone when
+  // the lender is in the reference rates table; blank to estimate it.
+  const revert = contractRevert(f.get("revertRate"), { loan, references: REFERENCES });
+  const rolls = revert?.rate >= 1 && revert.rate < 20;
+  return {
+    ...loan,
     revertRate: rolls ? revert.rate : null,
     revertReference: rolls ? (revert.reference ?? null) : null,
+    revertListed: rolls ? (revert.listed ?? null) : null,
     revertMargin: revert?.margin ?? null,
     revertUnread: String(f.get("revertRate") ?? "").trim() !== "" && !rolls, // typed, but not a rate
-    type: "VARIABLE",
   };
 }
 
@@ -209,7 +218,7 @@ function fixedParts(loan, fixed) {
         loan.revertMargin != null
           ? "The revert rate entered gives a margin but no reference rate. "
           : "The revert rate entered could not be read. ",
-        'Write the figure ("7.49") or the reference rate and the margin ("8.77 less 1.20").',
+        'Write the figure ("7.49") or the reference rate and the margin ("8.77 less 1.20"), or enter the lender under "Reference rates" above.',
         revert ? " The estimate is used instead." : "",
       ),
     );
@@ -225,6 +234,8 @@ function fixedParts(loan, fixed) {
         revert.contract
           ? `If nothing is done at the end of the term, the loan rolls to ${range} (the rate entered from the contract${
               revert.reference != null ? `: ${marginText(revert.reference, revert.margin)}` : ""
+            }${
+              !revert.listed ? "" : `, with the reference rate you entered${typeof revert.listed === "string" ? ` on ${shortDate(revert.listed)}` : ""}`
             }).`
           : `If nothing is done at the end of the term, the loan is estimated to roll to ${range} (read from ${lender}'s comparison rates).`,
         ask ? ` Asking for ${pct(atLender.row.rate)} at rollover instead is worth about ${money.format(ask.annual)}/year.` : "",
@@ -557,6 +568,92 @@ function wirePanel() {
   renderPanelCount();
 }
 
+// ---------- reference rates ----------
+
+function loadReferences() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REFERENCES_KEY));
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    const out = {};
+    for (const [brand, entry] of Object.entries(saved)) {
+      const kept = {};
+      for (const [kind] of REFERENCE_KINDS) if (entry?.[kind] >= 1 && entry[kind] < 20) kept[kind] = entry[kind];
+      if (Object.keys(kept).length) out[brand] = { ...kept, updated: typeof entry.updated === "string" ? entry.updated : null };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveReferences() {
+  try {
+    if (Object.keys(REFERENCES).length) localStorage.setItem(REFERENCES_KEY, JSON.stringify(REFERENCES));
+    else localStorage.removeItem(REFERENCES_KEY);
+  } catch {
+    // Private browsing or blocked storage: the table still works until the page is closed.
+  }
+}
+
+function renderReferences() {
+  const brands = Object.keys(REFERENCES).sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  $("#references-count").textContent = brands.length
+    ? `Reference rates: ${brands.length} lender${brands.length === 1 ? "" : "s"} entered`
+    : "Reference rates: none entered";
+  $("#references-table").hidden = !brands.length;
+  $("#references-table tbody").replaceChildren(
+    ...brands.map((brand) => {
+      const entry = REFERENCES[brand];
+      return el(
+        "tr",
+        {},
+        el("td", {}, displayName(brand)),
+        ...REFERENCE_KINDS.map(([kind]) => el("td", { class: "num" }, entry[kind] != null ? pct(entry[kind]) : "—")),
+        el("td", {}, entry.updated ? shortDate(entry.updated) : "—"),
+        el("td", {}, el("button", { type: "button", "data-remove": brand }, "Remove")),
+      );
+    }),
+  );
+}
+
+function wireReferences() {
+  const select = $("#reference-lender");
+  const brands = [...BRANDS].sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  select.append(...brands.map((brand) => el("option", { value: brand }, displayName(brand))));
+  const input = (kind) => $(`#reference-${kind}`);
+  // Choosing a lender that is already in the table shows its rates, ready to change.
+  const fill = () => {
+    for (const [kind] of REFERENCE_KINDS) input(kind).value = REFERENCES[select.value]?.[kind] ?? "";
+  };
+  const changed = () => {
+    saveReferences();
+    renderReferences();
+    renderCheck();
+    if (lastRecords) renderBook(lastRecords);
+  };
+  select.addEventListener("change", fill);
+  $("#reference-save").addEventListener("click", () => {
+    const entry = {};
+    for (const [kind] of REFERENCE_KINDS) {
+      const rate = parseFloat(input(kind).value);
+      if (rate >= 1 && rate < 20) entry[kind] = rate;
+    }
+    // Saving a lender with every box empty takes it out of the table.
+    if (Object.keys(entry).length) REFERENCES[select.value] = { ...entry, updated: isoDay(dayOf(new Date())) };
+    else delete REFERENCES[select.value];
+    changed();
+  });
+  $("#references-table").addEventListener("click", (e) => {
+    const brand = e.target.dataset?.remove;
+    if (!brand) return;
+    delete REFERENCES[brand];
+    fill();
+    changed();
+  });
+  fill();
+  renderReferences();
+}
+
 // ---------- client book ----------
 
 const STATUS = {
@@ -591,6 +688,7 @@ function renderBook(records) {
     fees: DATA.fees,
     switchCost: switchCost(),
     ...cashbackOptions(),
+    references: REFERENCES,
     fixedWindowDays,
     clawbackMonths,
   });
@@ -877,6 +975,8 @@ async function init() {
   wireLenderSearch();
   PANEL = loadPanel();
   wirePanel();
+  REFERENCES = loadReferences();
+  wireReferences();
 
   $("#loan-form").addEventListener("input", () => {
     renderCheck();

@@ -33,6 +33,38 @@
         <div id="panel-list" class="checks"></div>
       </details>
 
+      <details class="panel" id="references">
+        <summary><span id="references-count">Reference rates: none entered</span></summary>
+        <p class="muted">
+          Lenders do not publish their reference rates in the data. Enter the ones you need and a
+          revert rate written as a margin alone ("SVR less 1.20%") is worked out from them. They
+          are saved in this browser only, with the day you entered them: a reference rate moves
+          with every rate change, so check the date.
+        </p>
+        <div class="actions" id="reference-form">
+          <label class="inline">Lender <select id="reference-lender"></select></label>
+          <label class="inline">Owner occ. P&amp;I <input type="number" id="reference-OO_PI" step="0.01" min="1" max="20" /></label>
+          <label class="inline">Owner occ. IO <input type="number" id="reference-OO_IO" step="0.01" min="1" max="20" /></label>
+          <label class="inline">Investment P&amp;I <input type="number" id="reference-INV_PI" step="0.01" min="1" max="20" /></label>
+          <label class="inline">Investment IO <input type="number" id="reference-INV_IO" step="0.01" min="1" max="20" /></label>
+          <button type="button" id="reference-save">Save</button>
+        </div>
+        <table id="references-table" hidden>
+          <thead>
+            <tr>
+              <th>Lender</th>
+              <th class="num">Owner occ. P&amp;I</th>
+              <th class="num">Owner occ. IO</th>
+              <th class="num">Investment P&amp;I</th>
+              <th class="num">Investment IO</th>
+              <th>Entered</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </details>
+
       <nav class="tabs" role="tablist">
         <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="true">Check one loan</button>
         <button role="tab" id="tab-book" aria-controls="panel-book" aria-selected="false">Scan a client book</button>

@@ -8,6 +8,7 @@ import {
   checkFixedLoan,
   checkLoan,
   comparisonRate,
+  contractRevert,
   dayOf,
   estimateBreakCost,
   estimateRevertRate,
@@ -30,6 +31,7 @@ import {
   readPurpose,
   readRepayment,
   readRevert,
+  referenceFor,
   repayText,
   resolveLender,
   rollRate,
@@ -1045,7 +1047,7 @@ test("a revert rate from the client's contract replaces the estimate", () => {
   // A margin with no reference rate is not an error: the estimate stands, and the note asks for the rate.
   assert.equal(by.words.status, "expiring");
   assert.equal(by.words.revert.contract, undefined);
-  assert.match(by.words.note, /contract gives 1\.00 below the reference rate: add a reference_rate to use it; est\. to roll to 8\.20%/);
+  assert.match(by.words.note, /contract gives 1\.00 below the reference rate: add a reference_rate, or list the lender's reference rate, to use it; est\. to roll to 8\.20%/);
 
   // A variable loan ignores the column; CRM headers for it are recognised.
   assert.equal(toLoan({ ...base, fixed_until: "", revert_rate: "7.49" }, brands).revertRate, 7.49);
@@ -1201,4 +1203,53 @@ test("a revert rate written as a margin off the reference rate", () => {
   const mapping = mapColumns(Object.keys(exported));
   assert.equal(mapping.revert_rate, "revert_rate");
   assert.equal(mapping.reference_rate, "svr");
+});
+
+test("a margin alone takes the lender's reference rate from the user's table", () => {
+  const references = {
+    Westpac: { OO_PI: 8.77, INV_IO: 9.6, updated: "2026-12-15" },
+    "Old Entry": { OO_PI: 8.1 },
+    Typo: { OO_PI: 0.0877 },
+  };
+  const loan = { lender: "Westpac", purpose: "OO", repayment: "PI" };
+  assert.deepEqual(referenceFor(references, loan), { rate: 8.77, updated: "2026-12-15" });
+  assert.deepEqual(referenceFor(references, { ...loan, purpose: "INV", repayment: "IO" }), { rate: 9.6, updated: "2026-12-15" });
+  assert.equal(referenceFor(references, { ...loan, repayment: "IO" }), null); // another kind's rate is not borrowed
+  assert.deepEqual(referenceFor(references, { ...loan, lender: "Old Entry" }), { rate: 8.1, updated: null });
+  assert.equal(referenceFor(references, { ...loan, lender: "Typo" }), null);
+  assert.equal(referenceFor(references, { ...loan, lender: "CommBank" }), null);
+  assert.equal(referenceFor(references, { ...loan, lender: null }), null);
+  assert.equal(referenceFor(null, loan), null);
+
+  const options = { loan, references };
+  assert.deepEqual(contractRevert("SVR less 1.20%", options), { rate: 7.57, reference: 8.77, margin: 1.2, listed: "2026-12-15" });
+  assert.deepEqual(contractRevert("SVR less 1.20%", { loan: { ...loan, lender: "Old Entry" }, references }), {
+    rate: 6.9, reference: 8.1, margin: 1.2, listed: true,
+  });
+  // What the row itself says wins over the table.
+  assert.deepEqual(contractRevert("SVR less 1.20%", { ...options, reference: 8.5 }), { rate: 7.3, reference: 8.5, margin: 1.2 });
+  assert.deepEqual(contractRevert("8.50 less 1.20", options), { rate: 7.3, reference: 8.5, margin: 1.2 });
+  assert.deepEqual(contractRevert("7.49", options), { rate: 7.49 });
+  assert.deepEqual(contractRevert("SVR less 1.20%", { loan: { ...loan, lender: "CommBank" }, references }), { margin: 1.2 });
+  assert.equal(contractRevert("", options), null);
+
+  const today = new Date(2027, 0, 15);
+  const rows = [
+    row({ brand: "Westpac", productId: "v", rate: 6.5 }),
+    row({ brand: "Westpac", productId: "f", type: "FIXED", fixedMonths: 24, rate: 6.7, comparisonRate: comparisonRate(6.7, 8.2, 24) }),
+  ];
+  const base = { lender: "Westpac", balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI", fixed_until: "2027-03-01", rate: "5.9" };
+  const records = [
+    { ...base, client: "margin", revert_rate: "SVR less 1.20%" },
+    { ...base, client: "other kind", revert_rate: "SVR less 1.20%", repayment: "IO" },
+  ];
+  const by = Object.fromEntries(scanBook(records, rows, ["Westpac"], { today, references }).map((r) => [r.loan.client, r]));
+  assert.deepEqual(by.margin.revert, { low: 7.57, high: 7.57, count: 0, contract: true, reference: 8.77, margin: 1.2, listed: "2026-12-15" });
+  assert.match(by.margin.note, /rolls to 7\.57% \(contract: 8\.77% less 1\.20, reference rate listed 2026-12-15\)/);
+  assert.equal(by["other kind"].revert?.contract, undefined);
+  assert.match(by["other kind"].note, /contract gives 1\.20 below the reference rate/);
+  // Without the table the same row falls back to the estimate.
+  assert.deepEqual(scanBook(records, rows, ["Westpac"], { today })[0].revert, { low: 8.2, high: 8.2, count: 1 });
+  assert.equal(toLoan(records[0], ["Westpac"], references).revertListed, "2026-12-15");
+  assert.equal(toLoan(records[0], ["Westpac"]).revertListed, null);
 });
