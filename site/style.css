@@ -23,6 +23,10 @@ body { margin: 0; line-height: 1.5; }
 .top h1 { margin: 0 0 4px; font-size: 1.6rem; letter-spacing: -0.01em; }
 .lede { margin: 0; color: var(--muted); max-width: 70ch; }
 .meta { margin: 10px 0 0; font-size: 0.85rem; color: var(--muted); }
+/* The other language, at the top right of the header. */
+.language { float: right; margin: 2px 0 6px 12px; padding: 4px 10px; font-size: 0.85rem; color: var(--muted); }
+.language:hover { color: var(--ink); border-color: var(--muted); }
+.language:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .panel { margin: 18px 0 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
 .panel summary { cursor: pointer; font-weight: 600; }

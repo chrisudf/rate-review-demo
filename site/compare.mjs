@@ -1,4 +1,7 @@
 // Pure comparison logic: no DOM, so it runs the same in the browser and under `node --test`.
+// Every text made here for a person to read goes through t(), which gives it in the language
+// in use (i18n.mjs); the Chinese is in lang/zh-logic.mjs, under the English text.
+import { t, N_ } from "./i18n.mjs";
 
 const DISPLAY_NAMES = {
   "NATIONAL AUSTRALIA BANK": "NAB",
@@ -240,10 +243,12 @@ export function lastSettlement(tier) {
 
 /** A tier's `settle` ({days?, by?}) in words: "must settle within 120 days of applying". */
 export function settleText(settle) {
-  const parts = [];
-  if (settle.days) parts.push(`within ${settle.days} days of applying`);
-  if (settle.by) parts.push(`by ${settle.by}`);
-  return `must settle ${parts.join(" and ")}`;
+  if (settle.days && settle.by) {
+    return t("must settle within {days} days of applying and by {date}", { days: settle.days, date: settle.by });
+  }
+  if (settle.days) return t("must settle within {days} days of applying", { days: settle.days });
+  if (settle.by) return t("must settle by {date}", { date: settle.by });
+  return `${t("must settle")} `;
 }
 
 /** True once a tier can no longer be had: applications have closed, or its settle-by date has gone. */
@@ -279,8 +284,16 @@ export function cashbackTier(offer, channel = "direct", loan = null, today = nul
  * months". With no share in the bank's wording, all of it is taken to be at stake.
  */
 export function repayText(repay) {
-  const share = repay.share != null && repay.share < 1 ? `${Math.round(repay.share * 100)}% repayable` : "repayable";
-  return `${share} if the loan closes within ${repay.months} month${repay.months === 1 ? "" : "s"}`;
+  const months = repay.months;
+  if (repay.share != null && repay.share < 1) {
+    const share = Math.round(repay.share * 100);
+    return months === 1
+      ? t("{share}% repayable if the loan closes within {months} month", { share, months })
+      : t("{share}% repayable if the loan closes within {months} months", { share, months });
+  }
+  return months === 1
+    ? t("repayable if the loan closes within {months} month", { months })
+    : t("repayable if the loan closes within {months} months", { months });
 }
 
 /**
@@ -637,12 +650,15 @@ export function readRevert(text, reference = null) {
   return { rate: cents(high - way * low), reference: high, margin: way * low };
 }
 
-/** The kinds of loan a lender sets a reference rate for, as keys of a table entry, with labels. */
+/**
+ * The kinds of loan a lender sets a reference rate for, as keys of a table entry, with labels.
+ * The labels are English: pass one through t() where it is shown.
+ */
 export const REFERENCE_KINDS = [
-  ["OO_PI", "Owner occ. P&I"],
-  ["OO_IO", "Owner occ. IO"],
-  ["INV_PI", "Investment P&I"],
-  ["INV_IO", "Investment IO"],
+  ["OO_PI", N_("Owner occ. P&I")],
+  ["OO_IO", N_("Owner occ. IO")],
+  ["INV_PI", N_("Investment P&I")],
+  ["INV_IO", N_("Investment IO")],
 ];
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -797,25 +813,29 @@ export function referenceCsvProblems(text) {
   const column = (field) => REFERENCE_COLUMNS[field].find((name) => header.includes(name));
   const kinds = REFERENCE_KINDS.map(([kind]) => kind).filter((kind) => column(kind));
   const problems = [];
-  if (!column("lender")) problems.push('no "lender" column');
-  if (!kinds.length) problems.push("no rate column (OO_PI, OO_IO, INV_PI, INV_IO)");
+  // Column names are what the file has to say, so they stay as they are in both languages.
+  if (!column("lender")) problems.push(t("no {column} column", { column: '"lender"' }));
+  if (!kinds.length) problems.push(t("no rate column (OO_PI, OO_IO, INV_PI, INV_IO)"));
   const known = new Set(Object.keys(REFERENCE_COLUMNS).map(column));
-  for (const name of header) if (!known.has(name)) problems.push(`unknown column ${name || "(blank)"}`);
+  for (const name of header) {
+    if (!known.has(name)) problems.push(name ? t("unknown column {name}", { name }) : t("unknown column (blank)"));
+  }
   if (problems.length) return problems;
   parseCsv(text).forEach((rec, i) => {
     const product = column("product") ? rec[column("product")] : "";
-    const lender = `${rec[column("lender")] || `line ${i + 2}`}${product ? ` (${product})` : ""}`;
-    if (!rec[column("lender")]) problems.push(`${lender}: no lender`);
+    const named = rec[column("lender")] || t("line {number}", { number: i + 2 });
+    const lender = product ? t("{lender} ({product})", { lender: named, product }) : named;
+    if (!rec[column("lender")]) problems.push(t("{lender}: no lender", { lender }));
     for (const kind of kinds) {
       const cell = rec[column(kind)];
-      if (cell && !referenceRate(num(cell))) problems.push(`${lender}: ${kind} is not a percentage such as 8.77`);
+      if (cell && !referenceRate(num(cell))) problems.push(t("{lender}: {kind} is not a percentage such as 8.77", { lender, kind }));
     }
-    if (!kinds.some((kind) => rec[column(kind)])) problems.push(`${lender}: no rate`);
+    if (!kinds.some((kind) => rec[column(kind)])) problems.push(t("{lender}: no rate", { lender }));
     const day = column("updated") ? rec[column("updated")] : "";
-    if (!day) problems.push(`${lender}: no "updated" date`);
-    else if (parseDate(day) == null) problems.push(`${lender}: updated is not a date such as 2026-12-15`);
+    if (!day) problems.push(t("{lender}: no {column} date", { lender, column: '"updated"' }));
+    else if (parseDate(day) == null) problems.push(t("{lender}: updated is not a date such as 2026-12-15", { lender }));
     const source = column("source") ? rec[column("source")] : "";
-    if (source && !/^https?:\/\//.test(source)) problems.push(`${lender}: source is not a web address`);
+    if (source && !/^https?:\/\//.test(source)) problems.push(t("{lender}: source is not a web address", { lender }));
   });
   return problems;
 }
@@ -884,8 +904,8 @@ export function referenceAge(updated, today = new Date()) {
 /** What to say about a table entry that should be checked again; "" for a fresh one. */
 export function staleText(updated, today = new Date(), limit = REFERENCE_STALE_DAYS) {
   const age = referenceAge(updated, today);
-  if (age == null) return "no date: check it is current";
-  return age > limit ? `${age} days old: check it is current` : "";
+  if (age == null) return t("no date: check it is current");
+  return age > limit ? t("{age} days old: check it is current", { age }) : "";
 }
 
 /**
@@ -909,8 +929,11 @@ export function movesSince(moves, brand, kind, updated) {
 
 /** "variable rates fell 0.25 by 2026-12-22" for a movesSince result. The data is weekly, hence "by". */
 export function movedText(moved) {
-  if (!moved.change) return `variable rates moved, last by ${moved.on}`;
-  return `variable rates ${moved.change < 0 ? "fell" : "rose"} ${Math.abs(moved.change).toFixed(2)} by ${moved.on}`;
+  if (!moved.change) return t("variable rates moved, last by {on}", { on: moved.on });
+  const change = Math.abs(moved.change).toFixed(2);
+  return moved.change < 0
+    ? t("variable rates fell {change} by {on}", { change, on: moved.on })
+    : t("variable rates rose {change} by {on}", { change, on: moved.on });
 }
 
 /**
@@ -924,12 +947,15 @@ export function entryMoves(moves, brand, entry) {
   });
 }
 
-/** The links site/data/notify.json may hold, and what each is called on the page. */
+/**
+ * The links site/data/notify.json may hold, and what each is called on the page. The names
+ * are English: pass one through t() where it is shown.
+ */
 export const NOTIFY_LINKS = [
-  ["subscribe", "by email"],
-  ["chat", "in the chat channel"],
-  ["issues", "on GitHub"],
-  ["unsubscribe", "leave the email list"],
+  ["subscribe", N_("by email")],
+  ["chat", N_("in the chat channel")],
+  ["issues", N_("on GitHub")],
+  ["unsubscribe", N_("leave the email list")],
 ];
 
 /**
@@ -1038,7 +1064,9 @@ export function contractRevert(text, { reference = null, loan = null, references
 
 /** "8.77% less 1.20" for a reference rate and a margin below it; "plus" for a loading. */
 export const marginText = (reference, margin) =>
-  `${reference.toFixed(2)}% ${margin >= 0 ? "less" : "plus"} ${Math.abs(margin).toFixed(2)}`;
+  margin >= 0
+    ? t("{reference}% less {margin}", { reference: reference.toFixed(2), margin: Math.abs(margin).toFixed(2) })
+    : t("{reference}% plus {margin}", { reference: reference.toFixed(2), margin: Math.abs(margin).toFixed(2) });
 
 /**
  * The rate a fixed loan rolls to: the one in the client's contract when the loan carries it
@@ -1060,7 +1088,8 @@ export function rollRate(rows, loan, fees = null) {
 }
 
 /** 24 -> "2-year", 18 -> "18-month". */
-export const termLabel = (months) => (months % 12 === 0 ? `${months / 12}-year` : `${months}-month`);
+export const termLabel = (months) =>
+  months % 12 === 0 ? t("{years}-year", { years: months / 12 }) : t("{months}-month", { months });
 
 /**
  * An offer from checkLoan, priced for leaving a fixed loan with `monthsLeft` to run.
@@ -1097,7 +1126,13 @@ export function checkFixedLoan(rows, loan, daysLeft, options = {}) {
   };
 }
 
-const monthsAgo = (n) => (n < 1 ? "less than a month ago" : n === 1 ? "1 month ago" : `${n} months ago`);
+// "settled 3 months ago, inside the 24-month clawback window" for a loan settled `ago` months back.
+const settledInWindow = (ago, months) =>
+  ago < 1
+    ? t("settled less than a month ago, inside the {months}-month clawback window", { months })
+    : ago === 1
+      ? t("settled 1 month ago, inside the {months}-month clawback window", { months })
+      : t("settled {ago} months ago, inside the {months}-month clawback window", { ago, months });
 
 /**
  * The columns a book can have, and the headers they go by in CRM and aggregator exports
@@ -1107,92 +1142,93 @@ const monthsAgo = (n) => (n < 1 ? "less than a month ago" : n === 1 ? "1 month a
  * `fill` offers one value for every row when the file has no such column; `reads` tells
  * whether a value is one the field understands, for headers like "Loan Type" that hold the
  * purpose in one export and "Variable" or "Fixed" in the next.
+ * `label` and the second of each `fill` pair are English: pass them through t() where shown.
  */
 export const BOOK_FIELDS = [
   {
-    key: "client", label: "Client",
+    key: "client", label: N_("Client"),
     names: ["client", "name", "client_name", "customer", "customer_name", "borrower", "borrower_name", "borrowers",
       "applicant", "applicant_name", "applicants", "primary_applicant", "contact", "contact_name", "full_name", "account_name"],
   },
   {
-    key: "lender", label: "Lender",
+    key: "lender", label: N_("Lender"),
     names: ["lender", "lender_name", "current_lender", "bank", "funder", "institution", "financier"],
   },
   {
-    key: "balance", label: "Balance", need: true,
+    key: "balance", label: N_("Balance"), need: true,
     names: ["balance", "loan_balance", "current_balance", "current_loan_balance", "outstanding_balance", "balance_outstanding",
       "outstanding", "principal_outstanding", "loan_amount", "current_loan_amount", "amount", "loan_limit", "limit", "principal"],
   },
   {
-    key: "rate", label: "Interest rate (%)", need: true,
+    key: "rate", label: N_("Interest rate (%)"), need: true,
     names: ["rate", "interest_rate", "current_rate", "current_interest_rate", "loan_rate", "actual_rate", "customer_rate",
       "effective_rate", "variable_rate", "int_rate"],
   },
   {
-    key: "years_left", label: "Years left", need: true, or: ["months_left", "loan_end"],
+    key: "years_left", label: N_("Years left"), need: true, or: ["months_left", "loan_end"],
     names: ["years_left", "years", "remaining_term", "remaining_term_years", "remaining_term_yrs", "term_remaining", "remaining_years",
       "years_remaining", "loan_term_remaining", "term_years", "loan_term_years", "loan_term", "term"],
-    fill: [["=25", "Assume 25 years for every loan"], ["=30", "Assume 30 years for every loan"]],
+    fill: [["=25", N_("Assume 25 years for every loan")], ["=30", N_("Assume 30 years for every loan")]],
   },
   {
-    key: "months_left", label: "Months left (if no years)",
+    key: "months_left", label: N_("Months left (if no years)"),
     names: ["months_left", "remaining_months", "months_remaining", "remaining_term_months", "term_remaining_months",
       "term_months", "loan_term_months"],
   },
   {
-    key: "loan_end", label: "Loan end date (if no years)",
+    key: "loan_end", label: N_("Loan end date (if no years)"),
     names: ["loan_end", "loan_end_date", "maturity_date", "loan_maturity_date", "maturity", "loan_expiry_date", "end_date", "expiry_date"],
   },
   {
-    key: "lvr", label: "LVR (%)", or: ["property_value"],
+    key: "lvr", label: N_("LVR (%)"), or: ["property_value"],
     names: ["lvr", "current_lvr", "loan_to_value", "loan_to_value_ratio", "ltv", "lvr_at_settlement", "original_lvr", "settlement_lvr"],
   },
   {
-    key: "property_value", label: "Property value (if no LVR)",
+    key: "property_value", label: N_("Property value (if no LVR)"),
     names: ["property_value", "security_value", "valuation", "estimated_value", "current_value", "property_valuation",
       "security_valuation", "purchase_price"],
   },
   {
-    key: "purpose", label: "Purpose", need: true,
+    key: "purpose", label: N_("Purpose"), need: true,
     names: ["purpose", "loan_purpose", "occupancy", "occupancy_type", "property_purpose", "primary_purpose", "property_use", "loan_type"],
-    fill: [["=OO", "All owner occupied"], ["=INV", "All investment"]],
+    fill: [["=OO", N_("All owner occupied")], ["=INV", N_("All investment")]],
     reads: (value) => readPurpose(value) != null,
   },
   {
-    key: "repayment", label: "Repayment type", need: true,
+    key: "repayment", label: N_("Repayment type"), need: true,
     names: ["repayment", "repayment_type", "repayments", "repayment_method", "payment_type", "p_i_or_io", "pi_io", "interest_type"],
-    fill: [["=PI", "All principal & interest"], ["=IO", "All interest only"]],
+    fill: [["=PI", N_("All principal & interest")], ["=IO", N_("All interest only")]],
     reads: (value) => readRepayment(value) != null,
   },
-  { key: "annual_fee", label: "Annual fee", names: ["annual_fee", "package_fee", "annual_package_fee", "yearly_fee"] },
-  { key: "offset", label: "Offset account", names: ["offset", "offset_account", "has_offset", "offset_linked", "offset_facility"] },
+  { key: "annual_fee", label: N_("Annual fee"), names: ["annual_fee", "package_fee", "annual_package_fee", "yearly_fee"] },
+  { key: "offset", label: N_("Offset account"), names: ["offset", "offset_account", "has_offset", "offset_linked", "offset_facility"] },
   {
-    key: "fixed_until", label: "Fixed rate ends",
+    key: "fixed_until", label: N_("Fixed rate ends"),
     names: ["fixed_until", "fixed_rate_expiry", "fixed_rate_expiry_date", "fixed_expiry", "fixed_expiry_date", "fixed_rate_end_date",
       "fixed_rate_end", "fixed_end_date", "fixed_term_end", "fixed_term_end_date", "fixed_term_expiry", "fixed_rate_maturity",
       "fixed_to", "rate_expiry", "rate_expiry_date"],
   },
   {
-    key: "revert_rate", label: "Revert rate in the contract (%)",
+    key: "revert_rate", label: N_("Revert rate in the contract (%)"),
     names: ["revert_rate", "revert_to_rate", "reversion_rate", "rollover_rate", "roll_to_rate", "roll_off_rate", "rate_after_fixed",
       "rate_after_fixed_term", "variable_rate_after_fixed", "revert_variable_rate", "contract_revert_rate"],
   },
   {
-    key: "reference_rate", label: "Lender's reference rate (%)",
+    key: "reference_rate", label: N_("Lender's reference rate (%)"),
     names: ["reference_rate", "lender_reference_rate", "svr", "standard_variable_rate", "reference_variable_rate",
       "variable_reference_rate", "index_rate"],
   },
   {
-    key: "product", label: "Loan product (for its reference rate)",
+    key: "product", label: N_("Loan product (for its reference rate)"),
     names: ["product", "loan_product", "product_name", "product_type", "loan_product_name"],
   },
   {
-    key: "stay_months", label: "Expected stay (months)",
+    key: "stay_months", label: N_("Expected stay (months)"),
     names: ["stay_months", "expected_stay", "expected_stay_months", "months_to_stay", "planned_stay", "planned_stay_months",
       "stay", "time_to_stay", "expected_months"],
   },
   {
-    key: "settled", label: "Settlement date",
+    key: "settled", label: N_("Settlement date"),
     names: ["settled", "settlement_date", "settled_date", "date_settled", "settlement", "loan_settlement_date", "funded_date", "drawdown_date"],
   },
 ];
@@ -1224,9 +1260,9 @@ export function mapColumns(headers, saved = {}, records = []) {
   return mapping;
 }
 
-/** Fields a scan needs that the mapping leaves empty, by label. */
+/** Fields a scan needs that the mapping leaves empty, by label, in the language in use. */
 export function missingColumns(mapping) {
-  return BOOK_FIELDS.filter((f) => f.need && !mapping[f.key] && !(f.or ?? []).some((k) => mapping[k])).map((f) => f.label);
+  return BOOK_FIELDS.filter((f) => f.need && !mapping[f.key] && !(f.or ?? []).some((k) => mapping[k])).map((f) => t(f.label));
 }
 
 /**
@@ -1303,22 +1339,26 @@ export function toLoan(rec, brandNames, references = null, shared = null) {
   loan.revertListed = revert?.listed ?? null;
   loan.revertShared = revert?.shared ?? false;
   loan.revertProduct = revert?.product ?? null; // the product whose reference rate was taken, if not the standard one
+  // The names are the book's columns, the same in both languages; what to put in them is translated.
   const problems = [];
   if (!(loan.balance > 0)) problems.push("balance");
-  if (!(loan.rate >= MIN_RATE_PCT && loan.rate < 20)) problems.push("rate (as a percentage, e.g. 6.89)");
+  if (!(loan.rate >= MIN_RATE_PCT && loan.rate < 20)) problems.push(t("rate (as a percentage, e.g. 6.89)"));
   if (!(loan.years > 0)) problems.push("years_left");
   if (!loan.purpose) problems.push("purpose");
   if (!loan.repayment) problems.push("repayment");
-  if (rec.fixed_until && loan.fixedUntil == null) problems.push("fixed_until (a date, e.g. 2027-03-31 or 31/03/2027)");
+  if (rec.fixed_until && loan.fixedUntil == null) problems.push(t("fixed_until (a date, e.g. 2027-03-31 or 31/03/2027)"));
   if ((given(rec.revert_rate) && !revert) || (loan.revertRate != null && !(loan.revertRate >= MIN_RATE_PCT && loan.revertRate < 20))) {
-    problems.push('revert_rate (a percentage, e.g. 7.49, or the reference rate and the margin, e.g. "8.77 less 1.20")');
+    // The examples in quotes are what the file may say, which is read in English.
+    problems.push(
+      t("revert_rate (a percentage, e.g. 7.49, or the reference rate and the margin, e.g. {example})", { example: '"8.77 less 1.20"' }),
+    );
   }
-  if (reference != null && !(reference >= MIN_RATE_PCT && reference < 20)) problems.push("reference_rate (as a percentage, e.g. 8.77)");
-  if (Number.isNaN(loan.stayMonths)) problems.push('stay_months (months, e.g. 6, or "2 years")');
-  if (rec.settled && loan.settled == null) problems.push("settled (a date, e.g. 2025-06-30 or 30/06/2025)");
+  if (reference != null && !(reference >= MIN_RATE_PCT && reference < 20)) problems.push(t("reference_rate (as a percentage, e.g. 8.77)"));
+  if (Number.isNaN(loan.stayMonths)) problems.push(t("stay_months (months, e.g. 6, or {example})", { example: '"2 years"' }));
+  if (rec.settled && loan.settled == null) problems.push(t("settled (a date, e.g. 2025-06-30 or 30/06/2025)"));
   if (Number.isNaN(loan.lvr)) loan.lvr = null;
   else if (loan.lvr > 0 && loan.lvr <= 1.5) loan.lvr *= 100; // 0.74 exported for 74%
-  return problems.length ? { ...loan, error: `check ${problems.join(", ")}` } : loan;
+  return problems.length ? { ...loan, error: t("check {columns}", { columns: problems.join(t(", ")) }) } : loan;
 }
 
 /**
@@ -1393,56 +1433,70 @@ export function scanBook(
       today,
       breakCost: breaking?.cost ?? 0,
     });
-    const noMatch = panel ? "no matching published rate on the panel" : "no matching published rate";
+    const noMatch = panel ? t("no matching published rate on the panel") : t("no matching published rate");
     // What a counted cashback takes back on leaving early, and what was left out because of it.
-    const repayNote = (t) =>
-      t.repaid > 0 ? `${dollars(t.repaid)} of the cashback not counted: ${repayText(t.repay)}` : `cashback ${repayText(t.repay)}`;
+    const repayNote = (o) =>
+      o.repaid > 0
+        ? t("{amount} of the cashback not counted: {terms}", { amount: dollars(o.repaid), terms: repayText(o.repay) })
+        : t("cashback {terms}", { terms: repayText(o.repay) });
     // A cashback that would have counted, had the target not been a sister brand.
-    const groupNote = (t) =>
-      t?.group && cashbackAmount(cashback?.[feeKey(t.row)], cashbackChannel, loan, today) > 0
-        ? `same banking group as the current lender (${t.group}): no cashback counted`
+    const groupNote = (o) =>
+      o?.group && cashbackAmount(cashback?.[feeKey(o.row)], cashbackChannel, loan, today) > 0
+        ? t("same banking group as the current lender ({group}): no cashback counted", { group: o.group })
         : null;
-    const unknownLender = loan.lenderInput && !loan.lender ? `no published rates for "${loan.lenderInput}" in this data` : null;
+    const unknownLender =
+      loan.lenderInput && !loan.lender ? t("no published rates for {lender} in this data", { lender: `"${loan.lenderInput}"` }) : null;
     // A settlement date in the future is a typo, not a clawback risk.
     const settledMonths = loan.settled == null || loan.settled > now ? null : monthsBetween(loan.settled, now);
     const inClawback = settledMonths != null && settledMonths < clawbackMonths;
-    const settledNote = inClawback ? `settled ${monthsAgo(settledMonths)}, inside the ${clawbackMonths}-month clawback window` : null;
+    const settledNote = inClawback ? settledInWindow(settledMonths, clawbackMonths) : null;
+    const clawbackNote = () => t("{settled}: refinancing may claw back commission", { settled: settledNote });
+    const fixedUntilNote = () => t("fixed until {date}", { date: isoDay(loan.fixedUntil) });
+    const lvrNote = () => t("LVR unknown: target assumes the best LVR tier");
     if (monthsLeft != null) {
-      const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
+      const notes = [fixedUntilNote()];
       const lower = (o) => o && o.gap >= threshold - GAP_EPSILON;
       if (!breaking) {
         if (lower(atLender) || lower(best)) {
           const o = lower(atLender) ? atLender : best;
+          const found = { rate: o.row.rate.toFixed(2), lender: displayName(o.row.brand) };
           notes.push(
-            `${o.row.rate.toFixed(2)}% variable at ${displayName(o.row.brand)}, but no break cost can be estimated: ` +
-              (loan.lender ? "the lender publishes no matching fixed rate" : "the lender is not in this data"),
+            loan.lender
+              ? t("{rate}% variable at {lender}, but no break cost can be estimated: the lender publishes no matching fixed rate", found)
+              : t("{rate}% variable at {lender}, but no break cost can be estimated: the lender is not in this data", found),
           );
         }
-        return { loan, best, atLender, status: "fixed", annual: 0, daysLeft, breakCost: null, note: notes.join("; ") };
+        return { loan, best, atLender, status: "fixed", annual: 0, daysLeft, breakCost: null, note: notes.join(t("; ")) };
       }
-      const basis = `${displayName(loan.lender)}'s ${termLabel(breaking.fixedMonths)} fixed rate is now ${breaking.rate.toFixed(2)}%`;
-      notes.push(breaking.cost > 0 ? `est. break cost ${dollars(breaking.cost)} (${basis})` : `no break cost expected (${basis})`);
+      const basis = { lender: displayName(loan.lender), term: termLabel(breaking.fixedMonths), rate: breaking.rate.toFixed(2) };
+      notes.push(
+        breaking.cost > 0
+          ? t("est. break cost {cost} ({lender}'s {term} fixed rate is now {rate}%)", { cost: dollars(breaking.cost), ...basis })
+          : t("no break cost expected ({lender}'s {term} fixed rate is now {rate}%)", basis),
+      );
       // Worth a quote when the saving over the months left clears every cost with room to
       // spare: the estimate is rough, so a few dollars ahead is not a reason to call.
       const pays = (o) => lower(o) && overFixedTerm(o, monthsLeft).termNet >= minBreakGain;
       const chosen = pays(atLender) ? atLender : pays(best) ? best : null;
       if (!chosen) {
         if (lower(atLender) || lower(best)) {
-          notes.push(`a lower variable rate would leave less than ${dollars(minBreakGain)} after the costs by the end of the term`);
+          notes.push(
+            t("a lower variable rate would leave less than {amount} after the costs by the end of the term", { amount: dollars(minBreakGain) }),
+          );
         }
-        return { loan, best, atLender, status: "fixed", annual: 0, daysLeft, breakCost: breaking.cost, note: notes.join("; ") };
+        return { loan, best, atLender, status: "fixed", annual: 0, daysLeft, breakCost: breaking.cost, note: notes.join(t("; ")) };
       }
       const target = overFixedTerm(chosen, monthsLeft);
       const termNet = target.termNet;
-      notes.push(`about ${dollars(termNet)} ahead by the end of the term after all costs`);
+      notes.push(t("about {amount} ahead by the end of the term after all costs", { amount: dollars(termNet) }));
       const clawback = inClawback && chosen !== atLender;
-      if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);
-      if (loan.lvr == null) notes.push("LVR unknown: target assumes the best LVR tier");
+      if (clawback) notes.push(clawbackNote());
+      if (loan.lvr == null) notes.push(lvrNote());
       if (target.repay) notes.push(repayNote(target));
       if (groupNote(target)) notes.push(groupNote(target));
       return {
         loan, best, atLender, status: "break", target, annual: chosen.annual, daysLeft, clawback,
-        breakCost: breaking.cost, termNet, note: notes.join("; "),
+        breakCost: breaking.cost, termNet, note: notes.join(t("; ")),
       };
     }
     if (daysLeft != null && daysLeft >= 0) {
@@ -1452,48 +1506,91 @@ export function scanBook(
         ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel, today, settleOn, stayMonths: stay })
         : { best, atLender };
       const target = rolled.atLender ?? rolled.best;
-      const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
+      const notes = [fixedUntilNote()];
       if (loan.revertRate == null && loan.revertMargin != null) {
         const m = loan.revertMargin;
-        notes.push(`contract gives ${Math.abs(m).toFixed(2)} ${m >= 0 ? "below" : "above"} the reference rate: add a reference_rate, or list the lender's reference rate, to use it`);
+        const margin = Math.abs(m).toFixed(2);
+        notes.push(
+          m >= 0
+            ? t("contract gives {margin} below the reference rate: add a reference_rate, or list the lender's reference rate, to use it", { margin })
+            : t("contract gives {margin} above the reference rate: add a reference_rate, or list the lender's reference rate, to use it", { margin }),
+        );
       }
       if (revert?.contract) {
-        const basis = revert.reference != null ? `: ${marginText(revert.reference, revert.margin)}` : "";
+        // Where the figure is from: "contract: 8.77% less 1.20".
+        const source = revert.reference != null ? t("contract: {basis}", { basis: marginText(revert.reference, revert.margin) }) : t("contract");
         const day = typeof revert.listed === "string" ? revert.listed : "";
+        // Which table the reference rate was taken from, whose rate it is, and of what day.
+        const product = revert.product;
         const listed = !revert.listed
           ? ""
           : revert.shared
-            ? `, shared ${revert.product ? `${revert.product} ` : ""}reference rate${day ? ` of ${day}` : ""}`
-            : `, ${revert.product ? `${revert.product} ` : ""}reference rate listed${day ? ` ${day}` : ""}`;
+            ? product
+              ? day
+                ? t("shared {product} reference rate of {day}", { product, day })
+                : t("shared {product} reference rate", { product })
+              : day
+                ? t("shared reference rate of {day}", { day })
+                : t("shared reference rate")
+            : product
+              ? day
+                ? t("{product} reference rate listed {day}", { product, day })
+                : t("{product} reference rate listed", { product })
+              : day
+                ? t("reference rate listed {day}", { day })
+                : t("reference rate listed");
         // A reference rate moves with every rate change: an entry is used, and flagged when
         // the lender's variable rates have moved since it was made, or when it is old.
         const moved = day ? movesSince(moves, loan.lender, `${loan.purpose}_${loan.repayment}`, day) : null;
-        const stale = !revert.listed ? "" : moved ? `the lender's ${movedText(moved)}: check it is current` : staleText(day || null, today);
-        notes.push(`rolls to ${revert.low.toFixed(2)}% (contract${basis}${listed}${stale ? `, ${stale}` : ""})`);
+        const stale = !revert.listed
+          ? ""
+          : moved
+            ? t("the lender's {moved}: check it is current", { moved: movedText(moved) })
+            : staleText(day || null, today);
+        const rate = revert.low.toFixed(2);
+        notes.push(
+          !listed
+            ? t("rolls to {rate}% ({source})", { rate, source })
+            : !stale
+              ? t("rolls to {rate}% ({source}, {listed})", { rate, source, listed })
+              : t("rolls to {rate}% ({source}, {listed}, {stale})", { rate, source, listed, stale }),
+        );
       } else if (revert) {
-        const range = revert.low === revert.high ? `${revert.low.toFixed(2)}%` : `${revert.low.toFixed(2)}–${revert.high.toFixed(2)}%`;
-        notes.push(`est. to roll to ${range} (from ${displayName(loan.lender)}'s comparison rates)`);
+        const lender = displayName(loan.lender);
+        notes.push(
+          revert.low === revert.high
+            ? t("est. to roll to {low}% (from {lender}'s comparison rates)", { low: revert.low.toFixed(2), lender })
+            : t("est. to roll to {low}–{high}% (from {lender}'s comparison rates)", {
+                low: revert.low.toFixed(2),
+                high: revert.high.toFixed(2),
+                lender,
+              }),
+        );
       }
       if (rolled.atLender && rolled.best && rolled.best.row.rate < rolled.atLender.row.rate) {
-        notes.push(
-          `lowest ${panel ? "on the panel" : "elsewhere"}: ${rolled.best.row.rate.toFixed(2)}% at ${displayName(rolled.best.row.brand)}`,
-        );
+        const lowest = { rate: rolled.best.row.rate.toFixed(2), lender: displayName(rolled.best.row.brand) };
+        notes.push(panel ? t("lowest on the panel: {rate}% at {lender}", lowest) : t("lowest elsewhere: {rate}% at {lender}", lowest));
       }
       if (!target) notes.push(noMatch);
       if (unknownLender) notes.push(unknownLender);
       // A cashback that would count today but has to settle before the fixed term ends.
       const late = target && !target.group ? cashbackTier(cashback?.[feeKey(target.row)], cashbackChannel, loan, today) : null;
       if (late && target.row.brand !== loan.lender && lastSettlement(late) != null && lastSettlement(late) < settleOn) {
-        notes.push(`cashback at ${displayName(target.row.brand)} not counted: it must settle by ${isoDay(lastSettlement(late))}, before the fixed term ends`);
+        notes.push(
+          t("cashback at {lender} not counted: it must settle by {date}, before the fixed term ends", {
+            lender: displayName(target.row.brand),
+            date: isoDay(lastSettlement(late)),
+          }),
+        );
       }
       // Rolling over with the same lender is safe; the only target being another lender is not.
       const clawback = inClawback && !rolled.atLender && Boolean(rolled.best);
-      if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);
+      if (clawback) notes.push(clawbackNote());
       // A saving only against an estimated revert rate, and only if the target beats it.
       const annual = revert && target && target.gap > 0 ? target.annual : 0;
       return {
         loan, best: rolled.best, atLender: rolled.atLender, status: "expiring", target, annual, daysLeft, clawback,
-        revert, note: notes.join("; "),
+        revert, note: notes.join(t("; ")),
       };
     }
     if (!best && !atLender) return { loan, status: "none", note: noMatch, annual: 0 };
@@ -1506,32 +1603,38 @@ export function scanBook(
       status = "refinance";
     }
     const notes = [];
-    if (daysLeft != null) notes.push(`fixed term ended ${isoDay(loan.fixedUntil)}: check the rate is the current one`);
+    if (daysLeft != null) notes.push(t("fixed term ended {date}: check the rate is the current one", { date: isoDay(loan.fixedUntil) }));
     if (unknownLender) notes.push(unknownLender);
     let clawback = false;
     if (status === "refinance" && inClawback) {
       if (atLender && atLender.gap > 0) {
         // Any saving from the current lender beats losing the commission.
-        notes.push(`${settledNote}: reprice first (${displayName(best.row.brand)} publishes ${best.row.rate.toFixed(2)}%)`);
+        notes.push(
+          t("{settled}: reprice first ({lender} publishes {rate}%)", {
+            settled: settledNote,
+            lender: displayName(best.row.brand),
+            rate: best.row.rate.toFixed(2),
+          }),
+        );
         status = "reprice";
         target = atLender;
       } else {
         clawback = true;
-        notes.push(`${settledNote}: refinancing may claw back commission`);
+        notes.push(clawbackNote());
       }
     }
     // Without an LVR every tier matches, so the target may be a low-LVR rate the client can't get.
-    if (loan.lvr == null && status !== "ok") notes.push("LVR unknown: target assumes the best LVR tier");
+    if (loan.lvr == null && status !== "ok") notes.push(lvrNote());
     if (status === "refinance" && target.net.firstYear < 0) {
       notes.push(
         target.net.breakEvenMonths === Infinity
-          ? "yearly fees outweigh the lower rate"
-          : `costs take ${Math.ceil(target.net.breakEvenMonths)} months to recover`,
+          ? t("yearly fees outweigh the lower rate")
+          : t("costs take {months} months to recover", { months: Math.ceil(target.net.breakEvenMonths) }),
       );
     }
     if (status === "refinance" && target.repay) notes.push(repayNote(target));
     if (status === "refinance" && groupNote(target)) notes.push(groupNote(target));
-    const note = notes.join("; ");
+    const note = notes.join(t("; "));
     return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, clawback, note };
   });
   // Fixed rates about to end come first, soonest first: they have a deadline.

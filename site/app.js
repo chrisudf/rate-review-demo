@@ -25,6 +25,7 @@ import {
   parseCsv,
   marginText,
   parseDate,
+  referenceAge,
   REFERENCE_KINDS,
   repayText,
   resolveLender,
@@ -41,7 +42,9 @@ import {
   termLabel as termName,
   tierClosed,
 } from "./compare.mjs";
+import { LANGUAGES, N_, language, locale, setLanguage, startLanguage, storeLanguage, storedLanguage, t } from "./i18n.mjs";
 
+// Money reads the same in both languages: "$2,548".
 const money = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
 const pct = (n) => (n == null ? "—" : `${n.toFixed(2)}%`);
 const $ = (sel) => document.querySelector(sel);
@@ -57,6 +60,8 @@ let REFERENCES = {};
 const REFERENCES_KEY = "rate-review.references";
 // The same table as kept in the repository (data/reference-rates.csv), for everyone who opens the site.
 let SHARED_REFERENCES = {};
+// Why the rates could not be loaded, when they could not.
+let loadError = null;
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -68,13 +73,105 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+/** A translated sentence as nodes, the part between <strong> and </strong> as an element. */
+const withStrong = (text) => text.split(/<strong>(.*?)<\/strong>/).map((part, i) => (i % 2 ? el("strong", {}, part) : part));
+
+/** A translated sentence as nodes, with `nodes` where it has {name}. */
+function around(text, name, nodes) {
+  const [before, after = ""] = text.split(`{${name}}`);
+  return [before, ...nodes, after];
+}
+
+// ---------- language ----------
+
+// What the button offers from each language: the other one, and what the button is called.
+const SWITCH = {
+  en: { to: "zh", lang: "zh-CN", label: N_("Switch to Chinese") },
+  zh: { to: "en", lang: "en-AU", label: N_("Switch to English") },
+};
+
+// The English of every marked element and attribute, as index.html has it: read on the
+// first pass and kept, so the page can go to Chinese and back.
+const ENGLISH = new WeakMap();
+
+/**
+ * Put the text index.html holds into the language in use. An element marked data-i18n is
+ * text only; one marked data-i18n-html has tags inside, and its translation carries the same
+ * ones; data-i18n-attr names the attributes to translate. Text that changes with the data
+ * is not marked: the render functions write it.
+ */
+function translatePage() {
+  const english = (node, name, read) => {
+    const kept = ENGLISH.get(node) ?? {};
+    if (!(name in kept)) kept[name] = read();
+    ENGLISH.set(node, kept);
+    return kept[name];
+  };
+  const squeeze = (text) => text.replace(/\s+/g, " ").trim();
+  for (const node of document.querySelectorAll("[data-i18n]")) {
+    node.textContent = t(english(node, "text", () => squeeze(node.textContent)));
+  }
+  for (const node of document.querySelectorAll("[data-i18n-html]")) {
+    node.innerHTML = t(english(node, "html", () => squeeze(node.innerHTML)));
+  }
+  for (const node of document.querySelectorAll("[data-i18n-attr]")) {
+    for (const name of node.getAttribute("data-i18n-attr").split(",").map((part) => part.trim()).filter(Boolean)) {
+      node.setAttribute(name, t(english(node, `@${name}`, () => node.getAttribute(name) ?? "")));
+    }
+  }
+}
+
+/** The button shows the other language under its own name, and says in this one what it does. */
+function renderLanguageButton() {
+  const other = SWITCH[language()];
+  const button = $("#language");
+  button.textContent = LANGUAGES[other.to];
+  button.setAttribute("lang", other.lang);
+  button.setAttribute("aria-label", t(other.label));
+}
+
+/** The lines index.html starts with, for as long as there are no rates to show. */
+function renderWaiting() {
+  $("#data-meta").textContent = t("Loading published rates…");
+  $("#panel-count").textContent = t("Lender panel: all lenders");
+  $("#references-count").textContent = t("Reference rates: {summary}", { summary: t("none entered") });
+  $("#offers-title").textContent = t("Lowest variable rates across all lenders");
+}
+
+/**
+ * The whole page in the language in use: the text of index.html, then everything the
+ * render functions wrote, from what is loaded, typed and ticked now. Nothing is fetched.
+ */
+function renderPage() {
+  document.documentElement.lang = locale();
+  translatePage();
+  renderLanguageButton();
+  if (!DATA) renderWaiting();
+  if (loadError) $("#data-meta").textContent = t("Could not load rate data: {message}", { message: loadError.message });
+  if (!DATA || loadError) return;
+  renderMeta();
+  renderPanelCount();
+  renderReferences();
+  renderMoves();
+  renderNotifyLinks();
+  renderReferenceStatus();
+  renderCheck();
+  renderLender();
+  // The column box opens itself when a column is missing: leave it as the user has it.
+  const open = $("#columns").open;
+  renderColumns();
+  $("#columns").open = open;
+  // Scanned again from the rows as loaded, so the notes come out in this language.
+  if (lastRecords) renderBook(lastRecords);
+}
+
 function productCell(row) {
   // Only link to the lender's own https page.
   const name =
     row.url && /^https:\/\//.test(row.url)
       ? el("a", { href: row.url, target: "_blank", rel: "noopener noreferrer" }, row.product)
       : row.product;
-  return row.offset ? el("span", {}, name, el("span", { class: "chip" }, "offset")) : name;
+  return row.offset ? el("span", {}, name, el("span", { class: "chip" }, t("offset"))) : name;
 }
 
 // ---------- fees ----------
@@ -99,56 +196,72 @@ const cashbackRange = (offer) =>
 
 /** A product's published set-up and yearly fees; the tooltip names the fees that were counted. */
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** "2027-02-28" -> "28 Feb 2027". */
+/** "2027-02-28" -> "28 Feb 2027", or the date as the language in use writes it ("2027年2月28日"). */
 function shortDate(iso) {
   const [year, month, day] = iso.split("-").map(Number);
-  return `${day} ${MONTH_NAMES[month - 1]} ${year}`;
+  if (language() === "en") return `${day} ${MONTH_NAMES[month - 1]} ${year}`;
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString(locale(), { dateStyle: "long", timeZone: "UTC" });
 }
 
 /** What a product's cashback offer means for this loan, in a few words. */
 function cashbackText(offer, loan, brand) {
   // Paid for a loan that comes in from outside: not from the lender itself or a sister brand.
   if (sameGroup(brand, loan.lender)) {
-    return `cashback ${cashbackRange(offer)}: not for a loan already with ${brand === loan.lender ? "this lender" : "this banking group"}`;
+    return brand === loan.lender
+      ? t("cashback {amount}: not for a loan already with this lender", { amount: cashbackRange(offer) })
+      : t("cashback {amount}: not for a loan already with this banking group", { amount: cashbackRange(offer) });
   }
   if (!offer.tiers) {
     // Data from before tiers were read: the range, and who can have it.
-    const upTo = offer.open && offer.open.max < offer.max ? ` (${money.format(offer.max)} direct)` : "";
-    return directOnly(offer) ? `cashback ${cashbackRange(offer)}, direct only` : `cashback ${cashbackRange(offer.open ?? offer)}${upTo}`;
+    if (directOnly(offer)) return t("cashback {amount}, direct only", { amount: cashbackRange(offer) });
+    const amount = cashbackRange(offer.open ?? offer);
+    return offer.open && offer.open.max < offer.max
+      ? t("cashback {amount} ({direct} direct)", { amount, direct: money.format(offer.max) })
+      : t("cashback {amount}", { amount });
   }
   // The data can be a week old: an offer that has closed since is not on offer any more.
   const today = new Date();
-  if (offer.tiers.every((t) => tierClosed(t, today))) {
-    return `cashback offer closed ${shortDate(offer.tiers.map((t) => t.until).sort().at(-1))}`;
+  if (offer.tiers.every((tier) => tierClosed(tier, today))) {
+    return t("cashback offer closed {date}", { date: shortDate(offer.tiers.map((tier) => tier.until).sort().at(-1)) });
   }
   const direct = cashbackAmount(offer, "direct", loan, today);
   const broker = cashbackAmount(offer, "broker", loan, today);
   const until = cashbackTier(offer, broker ? "broker" : "direct", loan, today)?.until;
-  const closes = until ? `, closes ${shortDate(until)}` : "";
+  const closes = until ? t(", closes {date}", { date: shortDate(until) }) : "";
   if (!direct) {
     // Between two published tiers (seen: tiers to $499,999 and from $750,000) is not a refusal.
-    const floors = offer.tiers.filter((t) => t.minLoan != null).map((t) => t.minLoan);
-    const lvrFits = offer.tiers.some((t) => t.maxLvr == null || !(loan.lvr > t.maxLvr));
+    const floors = offer.tiers.filter((tier) => tier.minLoan != null).map((tier) => tier.minLoan);
+    const lvrFits = offer.tiers.some((tier) => tier.maxLvr == null || !(loan.lvr > tier.maxLvr));
     const between = lvrFits && floors.length > 1 && loan.balance >= Math.min(...floors) && loan.balance < Math.max(...floors);
-    return `cashback ${cashbackRange(offer)}: ${between ? "no tier published for this loan size" : "this loan does not qualify"}`;
+    return between
+      ? t("cashback {amount}: no tier published for this loan size", { amount: cashbackRange(offer) })
+      : t("cashback {amount}: this loan does not qualify", { amount: cashbackRange(offer) });
   }
-  if (!broker) return `cashback ${money.format(direct)}, direct only${closes}`;
-  return (broker === direct ? `cashback ${money.format(direct)}` : `cashback ${money.format(broker)} (${money.format(direct)} direct)`) + closes;
+  if (!broker) return t("cashback {amount}, direct only", { amount: money.format(direct) }) + closes;
+  return (
+    (broker === direct
+      ? t("cashback {amount}", { amount: money.format(direct) })
+      : t("cashback {amount} ({direct} direct)", { amount: money.format(broker), direct: money.format(direct) })) + closes
+  );
 }
 
 function feesCell(row, loan) {
   // A data file from before fees were collected has no fee map at all; the footer says so.
   if (!DATA.fees) return el("td", { class: "num" }, "—");
   const fees = DATA.fees[feeKey(row)];
-  if (!fees) return el("td", { class: "num", title: "No fee list is published for this product." }, "not published");
-  const text = `${money.format(fees.upfront)}${fees.more ? "+" : ""}${fees.annual ? ` + ${money.format(fees.annual)}/yr` : ""}`;
-  const lines = fees.items.map(([name, amount, kind]) => `${name}: ${money.format(amount)}${kind === "yearly" ? " a year" : ""}`);
-  if (fees.more) lines.push("Plus a fee with no fixed amount published.");
-  const cell = el("td", { class: "num", title: lines.join("\n") || "No set-up or yearly fee listed." }, text);
+  if (!fees) return el("td", { class: "num", title: t("No fee list is published for this product.") }, t("not published"));
+  const upfront = `${money.format(fees.upfront)}${fees.more ? "+" : ""}`;
+  const text = fees.annual ? t("{upfront} + {annual}/yr", { upfront, annual: money.format(fees.annual) }) : upfront;
+  // The fees' names are the lender's own.
+  const lines = fees.items.map(([name, amount, kind]) =>
+    kind === "yearly" ? t("{name}: {amount} a year", { name, amount: money.format(amount) }) : t("{name}: {amount}", { name, amount: money.format(amount) }),
+  );
+  if (fees.more) lines.push(t("Plus a fee with no fixed amount published."));
+  const cell = el("td", { class: "num", title: lines.join("\n") || t("No set-up or yearly fee listed.") }, text);
   const offer = DATA.cashback?.[feeKey(row)];
   if (offer) {
     // The bank's own conditions: loan size, refinance only, direct applications only.
-    cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || "See the lender's terms." }, cashbackText(offer, loan, row.brand)));
+    cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || t("See the lender's terms.") }, cashbackText(offer, loan, row.brand)));
     // What this loan's tier asks for: how soon to settle, and what goes back if the loan leaves early.
     const today = new Date();
     const tier = sameGroup(row.brand, loan.lender)
@@ -162,8 +275,8 @@ function feesCell(row, loan) {
 
 function breakEven(net, sameLender) {
   if (sameLender && net.upfront === 0) return "—"; // a reprice has nothing to recover
-  if (net.breakEvenMonths === Infinity) return "never";
-  return net.breakEvenMonths > 0 ? `${Math.ceil(net.breakEvenMonths)} mths` : "at once";
+  if (net.breakEvenMonths === Infinity) return t("never");
+  return net.breakEvenMonths > 0 ? t("{months} mths", { months: Math.ceil(net.breakEvenMonths) }) : t("at once");
 }
 
 // ---------- one loan ----------
@@ -209,38 +322,101 @@ function referenceWarning(loan, revert) {
   const day = typeof revert.listed === "string" ? revert.listed : null;
   const moved = day ? movesSince(DATA.moves, loan.lender, `${loan.purpose}_${loan.repayment}`, day) : null;
   if (moved) {
-    const after = moved.change ? ` If the reference rate moved with them, the loan rolls to ${pct(revert.low + moved.change)}.` : "";
-    return ` ${displayName(loan.lender)}'s ${movedText({ ...moved, on: shortDate(moved.on) })}, after that reference rate was entered.${after} Check it and enter it again.`;
+    const after = moved.change
+      ? t(" If the reference rate moved with them, the loan rolls to {rate}.", { rate: pct(revert.low + moved.change) })
+      : "";
+    return (
+      t(" {lender}'s {moved}, after that reference rate was entered.", {
+        lender: displayName(loan.lender),
+        moved: movedText({ ...moved, on: shortDate(moved.on) }),
+      }) +
+      after +
+      t(" Check it and enter it again.")
+    );
   }
   // A reference rate moves with every rate change: an old entry is used, and flagged.
-  const stale = staleText(day);
-  return stale ? ` That reference rate is ${stale.replace(/^no date/, "undated")}.` : "";
+  if (!staleText(day)) return "";
+  const age = referenceAge(day);
+  return age == null
+    ? t(" That reference rate is undated: check it is current.")
+    : t(" That reference rate is {age} days old: check it is current.", { age });
+}
+
+/**
+ * The rate a fixed loan rolls to when the contract gave it: the figure, the reference rate
+ * and margin it was written as, and which table the reference rate came from.
+ */
+function contractRollText(revert, range) {
+  if (revert.reference == null) {
+    return t("If nothing is done at the end of the term, the loan rolls to {range} (the rate entered from the contract).", { range });
+  }
+  const margin = marginText(revert.reference, revert.margin);
+  if (!revert.listed) {
+    return t("If nothing is done at the end of the term, the loan rolls to {range} (the rate entered from the contract: {margin}).", {
+      range,
+      margin,
+    });
+  }
+  // An entry with no date has `listed: true`.
+  const date = typeof revert.listed === "string" ? shortDate(revert.listed) : null;
+  const source = revert.shared
+    ? date
+      ? t("from the shared file, checked on {date}", { date })
+      : t("from the shared file")
+    : date
+      ? t("you entered on {date}", { date })
+      : t("you entered");
+  return revert.product
+    ? t(
+        "If nothing is done at the end of the term, the loan rolls to {range} (the rate entered from the contract: {margin}, with the {product} reference rate {source}).",
+        { range, margin, product: revert.product, source },
+      )
+    : t(
+        "If nothing is done at the end of the term, the loan rolls to {range} (the rate entered from the contract: {margin}, with the reference rate {source}).",
+        { range, margin, source },
+      );
 }
 
 function fixedParts(loan, fixed) {
   const { breaking, revert, best, atLender } = fixed;
   const months = Math.round(fixed.monthsLeft);
-  const left = months < 1 ? "less than a month" : months === 1 ? "1 month" : `${months} months`;
+  const until = isoDay(loan.fixedUntil);
+  const away =
+    months < 1
+      ? t("Fixed until {date}, less than a month away.", { date: until })
+      : months === 1
+        ? t("Fixed until {date}, 1 month away.", { date: until })
+        : t("Fixed until {date}, {months} months away.", { date: until, months });
   const lender = loan.lender ? displayName(loan.lender) : null;
-  const basis = breaking ? `${lender}'s ${termName(breaking.fixedMonths)} fixed rate is now ${pct(breaking.rate)}` : "";
+  // The lender's fixed rate today for the term that is left: what the break cost is estimated from.
+  const basis = breaking ? { lender, term: termName(breaking.fixedMonths), rate: pct(breaking.rate) } : null;
   const cost = !lender
-    ? "Choose the current lender to estimate the break cost and the rate the loan would roll to."
+    ? t(" Choose the current lender to estimate the break cost and the rate the loan would roll to.")
     : !breaking
-      ? `${lender} publishes no matching fixed rate, so the break cost cannot be estimated.`
+      ? t(" {lender} publishes no matching fixed rate, so the break cost cannot be estimated.", { lender })
       : breaking.cost > 0
-        ? `Leaving now would cost about ${money.format(breaking.cost)} in break costs (estimate: ${basis}).`
-        : `No break cost is expected (${basis}).`;
-  const parts = [el("p", {}, `Fixed until ${isoDay(loan.fixedUntil)}, ${left} away. ${cost}`)];
+        ? t(" Leaving now would cost about {cost} in break costs (estimate: {lender}'s {term} fixed rate is now {rate}).", {
+            cost: money.format(breaking.cost),
+            ...basis,
+          })
+        : t(" No break cost is expected ({lender}'s {term} fixed rate is now {rate}).", basis);
+  const parts = [el("p", {}, away, cost)];
   if (best && best.gap > 0) {
-    const counted = `after ${breaking ? "the break cost, " : ""}fees and switching costs`;
+    const to = displayName(best.row.brand);
+    const ahead = { lender: to, amount: money.format(best.termNet) };
+    const behind = { lender: to, amount: money.format(-best.termNet) };
     parts.push(
       el(
         "p",
         { class: best.termNet > 0 ? "good" : null },
         best.termNet > 0
-          ? `Moving to ${displayName(best.row.brand)} now leaves about ${money.format(best.termNet)} by the end of the fixed term, ${counted}.`
-          : `Moving to ${displayName(best.row.brand)} now does not pay: about ${money.format(-best.termNet)} behind by the end of the fixed term, ${counted}.`,
-        breaking ? "" : " The break cost is not counted.",
+          ? breaking
+            ? t("Moving to {lender} now leaves about {amount} by the end of the fixed term, after the break cost, fees and switching costs.", ahead)
+            : t("Moving to {lender} now leaves about {amount} by the end of the fixed term, after fees and switching costs.", ahead)
+          : breaking
+            ? t("Moving to {lender} now does not pay: about {amount} behind by the end of the fixed term, after the break cost, fees and switching costs.", behind)
+            : t("Moving to {lender} now does not pay: about {amount} behind by the end of the fixed term, after fees and switching costs.", behind),
+        breaking ? "" : t(" The break cost is not counted."),
       ),
     );
   }
@@ -250,10 +426,10 @@ function fixedParts(loan, fixed) {
         "p",
         {},
         loan.revertMargin != null
-          ? "The revert rate entered gives a margin but no reference rate. "
-          : "The revert rate entered could not be read. ",
-        'Write the figure ("7.49") or the reference rate and the margin ("8.77 less 1.20"), or enter the lender under "Reference rates" above.',
-        revert ? " The estimate is used instead." : "",
+          ? t("The revert rate entered gives a margin but no reference rate.")
+          : t("The revert rate entered could not be read."),
+        t(" Write the figure (\"7.49\") or the reference rate and the margin (\"8.77 less 1.20\"), or enter the lender under \"Reference rates\" above."),
+        revert ? t(" The estimate is used instead.") : "",
       ),
     );
   }
@@ -266,17 +442,17 @@ function fixedParts(loan, fixed) {
         "p",
         {},
         revert.contract
-          ? `If nothing is done at the end of the term, the loan rolls to ${range} (the rate entered from the contract${
-              revert.reference != null ? `: ${marginText(revert.reference, revert.margin)}` : ""
-            }${
-              !revert.listed
-                ? ""
-                : `, with the ${revert.product ? `${revert.product} ` : ""}reference rate ${revert.shared ? "from the shared file" : "you entered"}${
-                    typeof revert.listed === "string" ? `${revert.shared ? ", checked" : ""} on ${shortDate(revert.listed)}` : ""
-                  }`
-            }).${referenceWarning(loan, revert)}`
-          : `If nothing is done at the end of the term, the loan is estimated to roll to ${range} (read from ${lender}'s comparison rates).`,
-        ask ? ` Asking for ${pct(atLender.row.rate)} at rollover instead is worth about ${money.format(ask.annual)}/year.` : "",
+          ? contractRollText(revert, range) + referenceWarning(loan, revert)
+          : t("If nothing is done at the end of the term, the loan is estimated to roll to {range} (read from {lender}'s comparison rates).", {
+              range,
+              lender,
+            }),
+        ask
+          ? t(" Asking for {rate} at rollover instead is worth about {amount}/year.", {
+              rate: pct(atLender.row.rate),
+              amount: money.format(ask.annual),
+            })
+          : "",
       ),
     );
   }
@@ -285,11 +461,41 @@ function fixedParts(loan, fixed) {
       "p",
       { class: "muted" },
       breaking
-        ? "The break cost is a rule of thumb, not the lender's quote. Net first year and break-even below include it and count only the months left on the fixed term."
-        : "Net first year and break-even below leave out the break cost and count only the months left on the fixed term.",
+        ? t("The break cost is a rule of thumb, not the lender's quote. Net first year and break-even below include it and count only the months left on the fixed term.")
+        : t("Net first year and break-even below leave out the break cost and count only the months left on the fixed term."),
     ),
   );
   return parts;
+}
+
+/** What the best offer leaves once fees, switching costs and any cashback are counted. */
+function afterFeesText(best) {
+  const net = best.net;
+  if (net.breakEvenMonths === Infinity) {
+    return t("After fees there is no saving: that product's {fees}/year in fees outweighs the lower rate.", { fees: money.format(net.annualFee) });
+  }
+  const sums = {
+    cashback: money.format(net.cashback),
+    firstYear: money.format(net.firstYear),
+    cost: money.format(net.upfront - net.cashback),
+    months: Math.ceil(net.breakEvenMonths),
+  };
+  const first =
+    net.breakEvenMonths > 0
+      ? net.cashback
+        ? t("After fees and a {cashback} cashback: {firstYear} in the first year; the {cost} it costs to switch after the cashback is recovered in {months} months.", sums)
+        : t("After fees: {firstYear} in the first year; the {cost} it costs to switch is recovered in {months} months.", sums)
+      : net.cashback
+        ? t("After fees and a {cashback} cashback: {firstYear} in the first year.", sums)
+        : t("After fees: {firstYear} in the first year.", sums);
+  // A cashback that goes back if the loan leaves early: how much of it was left out, or that it can.
+  const repay =
+    best.repaid > 0
+      ? t(" {amount} of the cashback is left out: it is {terms}.", { amount: money.format(best.repaid), terms: repayText(best.repay) })
+      : best.repay
+        ? t(" The cashback is {terms}.", { terms: repayText(best.repay) })
+        : "";
+  return first + repay;
 }
 
 function renderCheck() {
@@ -298,7 +504,7 @@ function renderCheck() {
   const body = $("#offers tbody");
   body.replaceChildren();
   if (![loan.rate, loan.balance, loan.years, loan.lvr].every((n) => n > 0)) {
-    summary.replaceChildren(el("p", {}, "Fill in rate, balance, years and LVR."));
+    summary.replaceChildren(el("p", {}, t("Fill in rate, balance, years and LVR.")));
     return;
   }
   const costs = { fees: DATA.fees, switchCost: switchCost(), ...cashbackOptions() };
@@ -308,67 +514,92 @@ function renderCheck() {
   const fixed = fixedDays > 0 ? checkFixedLoan(DATA.rows, loan, fixedDays, options) : null;
   const { offers, best, atLender } = fixed ?? checkLoan(DATA.rows, loan, options);
   const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
-  const onPanel = PANEL ? " on your panel" : "";
-  const withOffset = loan.offset ? " with an offset account" : "";
   const parts = [];
   if (!best) {
-    parts.push(el("p", {}, `No published variable rate${withOffset}${onPanel} matches this loan.`));
-  } else if (best.gap <= 0) {
     parts.push(
-      el("p", { class: "good" }, `${pct(loan.rate)} is at or below the lowest matching published rate${onPanel} (${pct(best.row.rate)}).`),
+      el(
+        "p",
+        {},
+        loan.offset
+          ? PANEL
+            ? t("No published variable rate with an offset account on your panel matches this loan.")
+            : t("No published variable rate with an offset account matches this loan.")
+          : PANEL
+            ? t("No published variable rate on your panel matches this loan.")
+            : t("No published variable rate matches this loan."),
+      ),
+    );
+  } else if (best.gap <= 0) {
+    const rates = { rate: pct(loan.rate), lowest: pct(best.row.rate) };
+    parts.push(
+      el(
+        "p",
+        { class: "good" },
+        PANEL
+          ? t("{rate} is at or below the lowest matching published rate on your panel ({lowest}).", rates)
+          : t("{rate} is at or below the lowest matching published rate ({lowest}).", rates),
+      ),
     );
   } else {
+    const lowest = {
+      rate: pct(best.row.rate),
+      lender: displayName(best.row.brand),
+      gap: pct(best.gap),
+      monthly: money.format(best.monthly),
+      annual: money.format(best.annual),
+    };
     parts.push(
       el(
         "p",
         { class: "headline" },
-        `Lowest matching rate${withOffset}${onPanel}: ${pct(best.row.rate)} at ${displayName(best.row.brand)} — `,
-        el("strong", {}, `${pct(best.gap)} lower`),
-        `, about ${money.format(best.monthly)}/month or ${money.format(best.annual)}/year.`,
+        ...withStrong(
+          loan.offset
+            ? PANEL
+              ? t("Lowest matching rate with an offset account on your panel: {rate} at {lender} — <strong>{gap} lower</strong>, about {monthly}/month or {annual}/year.", lowest)
+              : t("Lowest matching rate with an offset account: {rate} at {lender} — <strong>{gap} lower</strong>, about {monthly}/month or {annual}/year.", lowest)
+            : PANEL
+              ? t("Lowest matching rate on your panel: {rate} at {lender} — <strong>{gap} lower</strong>, about {monthly}/month or {annual}/year.", lowest)
+              : t("Lowest matching rate: {rate} at {lender} — <strong>{gap} lower</strong>, about {monthly}/month or {annual}/year.", lowest),
+        ),
       ),
     );
     const net = best.net;
-    const unknown = net.feesKnown || !DATA.fees ? "" : " The lender publishes no fee list for this product.";
-    if (!fixed) parts.push(
-      el(
-        "p",
-        {},
-        net.breakEvenMonths === Infinity
-          ? `After fees there is no saving: that product's ${money.format(net.annualFee)}/year in fees outweighs the lower rate.`
-          : `After fees${net.cashback ? ` and a ${money.format(net.cashback)} cashback` : ""}: ` +
-              `${money.format(net.firstYear)} in the first year` +
-              (net.breakEvenMonths > 0
-                ? `; the ${money.format(net.upfront - net.cashback)} it costs to switch` +
-                  `${net.cashback ? " after the cashback" : ""} is recovered in ${Math.ceil(net.breakEvenMonths)} months.`
-                : ".") +
-              (best.repaid > 0
-                ? ` ${money.format(best.repaid)} of the cashback is left out: it is ${repayText(best.repay)}.`
-                : best.repay
-                  ? ` The cashback is ${repayText(best.repay)}.`
-                  : ""),
-        unknown,
-      ),
-    );
+    const unknown = net.feesKnown || !DATA.fees ? "" : t(" The lender publishes no fee list for this product.");
+    if (!fixed) parts.push(el("p", {}, afterFeesText(best), unknown));
   }
   if (fixed) parts.push(...fixedParts(loan, fixed));
   if (loan.lender) {
+    const lender = displayName(loan.lender);
+    const own = atLender ? { lender, rate: pct(atLender.row.rate), product: atLender.row.product } : null;
     parts.push(
       atLender
         ? el(
             "p",
             {},
-            `Best published ${fixed ? "variable " : ""}rate at ${displayName(loan.lender)} for this loan: ${pct(atLender.row.rate)} (${atLender.row.product})`,
             fixed
-              ? "."
-              : atLender.gap > 0
-              ? ` — worth asking them to reprice (${money.format(atLender.annual)}/year` +
-                  (atLender.net.annualFee > loan.annualFee ? `; that product charges ${money.format(atLender.net.annualFee)}/year in fees).` : ").")
-              : ".",
+              ? t("Best published variable rate at {lender} for this loan: {rate} ({product}).", own)
+              : !(atLender.gap > 0)
+                ? t("Best published rate at {lender} for this loan: {rate} ({product}).", own)
+                : atLender.net.annualFee > loan.annualFee
+                  ? t(
+                      "Best published rate at {lender} for this loan: {rate} ({product}) — worth asking them to reprice ({annual}/year; that product charges {fees}/year in fees).",
+                      { ...own, annual: money.format(atLender.annual), fees: money.format(atLender.net.annualFee) },
+                    )
+                  : t("Best published rate at {lender} for this loan: {rate} ({product}) — worth asking them to reprice ({annual}/year).", {
+                      ...own,
+                      annual: money.format(atLender.annual),
+                    }),
           )
-        : el("p", {}, `${displayName(loan.lender)} publishes no matching variable rate${withOffset}.`),
+        : el(
+            "p",
+            {},
+            loan.offset
+              ? t("{lender} publishes no matching variable rate with an offset account.", { lender })
+              : t("{lender} publishes no matching variable rate.", { lender }),
+          ),
     );
   }
-  parts.push(el("p", { class: "muted" }, `Current repayment ≈ ${money.format(now)}/month.`));
+  parts.push(el("p", { class: "muted" }, t("Current repayment ≈ {amount}/month.", { amount: money.format(now) })));
   summary.replaceChildren(...parts);
 
   for (const o of offers) {
@@ -394,11 +625,15 @@ function renderCheck() {
 let ALL_LENDERS = []; // every brand in the register, including those without home-loan rates
 let picked = null;
 
-const termLabel = (months) => (months % 12 === 0 ? `Fixed ${months / 12} yr` : `Fixed ${months} mths`);
+const termLabel = (months) =>
+  months % 12 === 0 ? t("Fixed {years} yr", { years: months / 12 }) : t("Fixed {months} mths", { months });
 
 function whyNoRates(brand) {
   const info = DATA.brands.find((b) => b.name === brand);
-  return info?.error ? "could not be reached at the last update" : "publishes no comparable home-loan rates in this data";
+  const lender = displayName(brand);
+  return info?.error
+    ? t("{lender} could not be reached at the last update.", { lender })
+    : t("{lender} publishes no comparable home-loan rates in this data.", { lender });
 }
 
 function renderLender() {
@@ -409,43 +644,63 @@ function renderLender() {
   table.hidden = true;
   if (!picked) return summary.replaceChildren();
   const name = displayName(picked);
-  if (!BRANDS.includes(picked)) return summary.replaceChildren(el("p", {}, `${name} ${whyNoRates(picked)}.`));
+  if (!BRANDS.includes(picked)) return summary.replaceChildren(el("p", {}, whyNoRates(picked)));
   const loan = readLoan();
   if (![loan.balance, loan.years, loan.lvr].every((n) => n > 0)) {
-    return summary.replaceChildren(el("p", {}, "Fill in balance, years and LVR."));
+    return summary.replaceChildren(el("p", {}, t("Fill in balance, years and LVR.")));
   }
 
   const { variable, fixed } = lenderDeals(DATA.rows, loan, picked);
   if (!variable.length && !fixed.length) {
-    return summary.replaceChildren(el("p", {}, `${name} publishes no rate that matches this loan.`));
+    return summary.replaceChildren(el("p", {}, t("{lender} publishes no rate that matches this loan.", { lender: name })));
   }
   const parts = [];
   const best = variable[0];
   if (best) {
     parts.push(
-      el("p", { class: "headline" }, `Best variable rate at ${name}: `, el("strong", {}, pct(best.rate)), ` (${best.product})`),
+      el(
+        "p",
+        { class: "headline" },
+        ...withStrong(
+          t("Best variable rate at {lender}: <strong>{rate}</strong> ({product})", { lender: name, rate: pct(best.rate), product: best.product }),
+        ),
+      ),
     );
     // An empty panel, or one whose lenders publish nothing for this loan, has no rate to compare with.
     const market = checkLoan(DATA.rows, loan, { limit: 1, panel: PANEL }).best?.row;
     if (market) {
       const above = best.rate - market.rate;
-      const scope = PANEL ? "on your panel" : "here";
+      const lowest = { above: pct(above), rate: pct(market.rate), lender: displayName(market.brand) };
       parts.push(
         el(
           "p",
           { class: "muted" },
           above < 0.005
-            ? `That is at or below the lowest matching variable rate of any lender ${scope}.`
-            : `${pct(above)} above the lowest matching rate${PANEL ? " on your panel" : ""}, ${pct(market.rate)} at ${displayName(market.brand)}.`,
+            ? PANEL
+              ? t("That is at or below the lowest matching variable rate of any lender on your panel.")
+              : t("That is at or below the lowest matching variable rate of any lender here.")
+            : PANEL
+              ? t("{above} above the lowest matching rate on your panel, {rate} at {lender}.", lowest)
+              : t("{above} above the lowest matching rate, {rate} at {lender}.", lowest),
         ),
       );
     }
   } else {
-    parts.push(el("p", {}, `${name} publishes no variable rate that matches this loan; fixed rates are below.`));
+    parts.push(el("p", {}, t("{lender} publishes no variable rate that matches this loan; fixed rates are below.", { lender: name })));
   }
   if (fixed.length) {
     const low = fixed.reduce((a, b) => (b.rate < a.rate ? b : a));
-    parts.push(el("p", {}, `Lowest fixed rate: ${pct(low.rate)}, ${termLabel(low.fixedMonths).toLowerCase()} (${low.product}).`));
+    parts.push(
+      el(
+        "p",
+        {},
+        t("Lowest fixed rate: {rate}, {term} ({product}).", {
+          rate: pct(low.rate),
+          term: termLabel(low.fixedMonths).toLowerCase(),
+          product: low.product,
+        }),
+      ),
+    );
   }
   summary.replaceChildren(...parts);
 
@@ -457,7 +712,7 @@ function renderLender() {
       el(
         "tr",
         { class: row === best ? "own" : null },
-        el("td", {}, row.type === "FIXED" ? termLabel(row.fixedMonths) : "Variable"),
+        el("td", {}, row.type === "FIXED" ? termLabel(row.fixedMonths) : t("Variable")),
         el("td", {}, productCell(row)),
         el("td", { class: "num" }, pct(row.rate)),
         el("td", { class: "num" }, pct(row.comparisonRate)),
@@ -504,7 +759,7 @@ function wireLenderSearch() {
           "li",
           { role: "option", id: `lender-option-${i}`, "aria-selected": "false" },
           displayName(brand),
-          BRANDS.includes(brand) ? "" : el("span", { class: "hint" }, "no rates"),
+          BRANDS.includes(brand) ? "" : el("span", { class: "hint" }, t("no rates")),
         );
         // mousedown would blur the input and close the list before the click lands.
         li.addEventListener("mousedown", (e) => e.preventDefault());
@@ -512,7 +767,7 @@ function wireLenderSearch() {
         return li;
       }),
     );
-    if (!options.length) list.append(el("li", { class: "empty", role: "option", "aria-disabled": "true" }, "No lender found"));
+    if (!options.length) list.append(el("li", { class: "empty", role: "option", "aria-disabled": "true" }, t("No lender found")));
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
   };
@@ -569,12 +824,13 @@ function savePanel() {
 }
 
 function renderPanelCount() {
+  const counts = { count: PANEL?.size, total: BRANDS.length };
   $("#panel-count").textContent = PANEL
-    ? `Lender panel: ${PANEL.size} of ${BRANDS.length} lenders`
-    : `Lender panel: all ${BRANDS.length} lenders`;
+    ? t("Lender panel: {count} of {total} lenders", counts)
+    : t("Lender panel: all {total} lenders", counts);
   $("#offers-title").textContent = PANEL
-    ? `Lowest variable rates on your panel (${PANEL.size} of ${BRANDS.length} lenders)`
-    : "Lowest variable rates across all lenders";
+    ? t("Lowest variable rates on your panel ({count} of {total} lenders)", counts)
+    : t("Lowest variable rates across all lenders");
 }
 
 function setPanel(brands) {
@@ -642,45 +898,57 @@ function renderReferences() {
   const byName = (a, b) => displayName(a).localeCompare(displayName(b));
   const brands = Object.keys(REFERENCES).sort(byName);
   const shared = Object.keys(SHARED_REFERENCES).sort(byName);
-  const entered = brands.length ? `${brands.length} lender${brands.length === 1 ? "" : "s"} entered` : "none entered";
+  const entered = !brands.length
+    ? t("none entered")
+    : brands.length === 1
+      ? t("{count} lender entered", { count: brands.length })
+      : t("{count} lenders entered", { count: brands.length });
   // Why an entry should be looked at again: the lender's variable rates moved after it was
   // made (the data shows that much), or it is old.
   const flag = (brand, entry) => {
     const moved = entryMoves(DATA.moves, brand, entry);
-    if (!moved.length) return staleText(entry.updated) ? `This rate is ${staleText(entry.updated).replace(/^no date/, "undated")}.` : "";
+    if (!moved.length) {
+      if (!staleText(entry.updated)) return "";
+      const age = referenceAge(entry.updated);
+      return age == null ? t("This rate is undated: check it is current.") : t("This rate is {age} days old: check it is current.", { age });
+    }
     const words = (m) => movedText({ ...m, on: shortDate(m.on) });
     const same = moved.every((m) => words(m) === words(moved[0]));
-    const what = same ? words(moved[0]) : moved.map((m) => `${kindLabel(m.kind)} ${words(m)}`).join("; ");
-    return `${displayName(brand)}'s ${what}, after this was entered: check it is current.`;
+    const what = same ? words(moved[0]) : moved.map((m) => t("{kind} {moved}", { kind: kindLabel(m.kind), moved: words(m) })).join(t("; "));
+    return t("{lender}'s {moved}, after this was entered: check it is current.", { lender: displayName(brand), moved: what });
   };
   // A lender's standard rates and each of its products are lines of their own.
   const own = referenceRows(REFERENCES, brands);
   const kept = referenceRows(SHARED_REFERENCES, shared);
   const old = [...own, ...kept].filter((row) => flag(row.brand, row.entry)).length;
-  $("#references-count").textContent =
-    `Reference rates: ${entered}${shared.length ? `, ${shared.length} from the shared file` : ""}${old ? `, ${old} to check` : ""}`;
+  $("#references-count").textContent = t("Reference rates: {summary}", {
+    summary:
+      entered +
+      (shared.length ? t(", {count} from the shared file", { count: shared.length }) : "") +
+      (old ? t(", {count} to check", { count: old }) : ""),
+  });
   $("#references-table").hidden = !own.length && !kept.length;
   $("#reference-export").disabled = !own.length;
   const line = ({ brand, product, entry }, last) =>
     el(
       "tr",
       {},
-      el("td", {}, displayName(brand), product ? ` · ${product}` : "", BRANDS.includes(brand) ? "" : " (not in the data)"),
+      el("td", {}, displayName(brand), product ? ` · ${product}` : "", BRANDS.includes(brand) ? "" : t(" (not in the data)")),
       ...REFERENCE_KINDS.map(([kind]) => el("td", { class: "num" }, entry[kind] != null ? pct(entry[kind]) : "—")),
       el(
         "td",
         {},
         entry.updated ? shortDate(entry.updated) : "—",
         flag(brand, entry) ? " " : "",
-        flag(brand, entry) ? el("span", { class: "tag refi", title: flag(brand, entry) }, "check") : "",
+        flag(brand, entry) ? el("span", { class: "tag refi", title: flag(brand, entry) }, t("check")) : "",
       ),
       el("td", {}, last),
     );
   $("#references-table tbody").replaceChildren(
-    ...own.map((row) => line(row, el("button", { type: "button", "data-remove": row.brand, "data-product": row.product ?? "" }, "Remove"))),
+    ...own.map((row) => line(row, el("button", { type: "button", "data-remove": row.brand, "data-product": row.product ?? "" }, t("Remove")))),
     ...kept.map((row) => {
       const source = row.entry.source;
-      return line(row, source ? el("a", { href: source, target: "_blank", rel: "noopener" }, "shared file") : "shared file");
+      return line(row, source ? el("a", { href: source, target: "_blank", rel: "noopener" }, t("shared file")) : t("shared file"));
     }),
   );
 }
@@ -697,26 +965,47 @@ function setReference(brand, product, row) {
   REFERENCES = cleanReferences({ ...REFERENCES, [brand]: { ...(product ? standard : (row ?? {})), products: named } });
 }
 
-const kindLabel = (kind) => REFERENCE_KINDS.find(([k]) => k === kind)?.[1] ?? kind;
+// The names of REFERENCE_KINDS are English: through t() where one is shown.
+const kindLabel = (kind) => t(REFERENCE_KINDS.find(([k]) => k === kind)?.[1] ?? kind);
 
-/** Where to sign up to be told about moves: the links of data/notify.json, when it has any. */
-async function renderNotifyLinks() {
-  let links = {};
+// Where to sign up to be told about moves: the usable links of data/notify.json.
+let NOTIFY = {};
+
+/** The links of data/notify.json, read once; a site without the file has none. */
+async function loadNotifyLinks() {
   try {
     const res = await fetch("data/notify.json", { cache: "no-cache" });
-    links = res.ok ? notifyLinks(await res.json()) : {};
+    return res.ok ? notifyLinks(await res.json()) : {};
   } catch {
-    // A site without the file has no links to show.
+    return {};
   }
+}
+
+/** Where to sign up to be told about moves, when there is anywhere. */
+function renderNotifyLinks() {
+  const links = NOTIFY;
   const ways = NOTIFY_LINKS.filter(([name]) => name !== "unsubscribe" && links[name]);
   $("#notify-links").hidden = !ways.length;
   if (!ways.length) return;
-  const link = (name, label) => el("a", { href: links[name], target: "_blank", rel: "noopener" }, label);
-  const parts = ["Be told when a lender moves its variable rates: "];
-  ways.forEach(([name, label], i) => parts.push(i ? ", " : "", link(name, label)));
-  parts.push(".");
-  if (links.subscribe && links.unsubscribe) parts.push(" To stop the emails, ", link("unsubscribe", "leave the email list"), ".");
+  // The names of NOTIFY_LINKS are English too.
+  const link = (name, label) => el("a", { href: links[name], target: "_blank", rel: "noopener" }, t(label));
+  const parts = around(
+    t("Be told when a lender moves its variable rates: {ways}."),
+    "ways",
+    ways.flatMap(([name, label], i) => [i ? t(", ") : "", link(name, label)]),
+  );
+  if (links.subscribe && links.unsubscribe) {
+    parts.push(...around(t(" To stop the emails, {link}."), "link", [link("unsubscribe", N_("leave the email list"))]));
+  }
   $("#notify-links").replaceChildren(...parts);
+}
+
+// What the line beside the reference rates buttons says, as a function so that it can be
+// said again in the other language; null when it says nothing.
+let referenceStatus = null;
+
+function renderReferenceStatus() {
+  $("#reference-status").textContent = referenceStatus ? referenceStatus() : "";
 }
 
 /** Lenders that moved their variable rates together lately: whose reference rates to look up again. */
@@ -725,7 +1014,10 @@ function renderMoves() {
   $("#reference-moves").hidden = !recent.length;
   if (!recent.length) return;
   const lenders = new Set(recent.map((m) => m.brand)).size;
-  $("#reference-moves-count").textContent = `${lenders} lender${lenders === 1 ? "" : "s"} moved variable rates in the last 90 days`;
+  $("#reference-moves-count").textContent =
+    lenders === 1
+      ? t("{count} lender moved variable rates in the last 90 days", { count: lenders })
+      : t("{count} lenders moved variable rates in the last 90 days", { count: lenders });
   const change = (v) => (v == null ? "—" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`);
   $("#reference-moves-table tbody").replaceChildren(
     ...recent.map((m) =>
@@ -734,7 +1026,11 @@ function renderMoves() {
         {},
         el("td", {}, displayName(m.brand)),
         ...REFERENCE_KINDS.map(([kind]) => el("td", { class: "num" }, change(m.kinds[kind]))),
-        el("td", {}, m.since && m.since !== m.on ? `${shortDate(m.since)} to ${shortDate(m.on)}` : `by ${shortDate(m.on)}`),
+        el(
+          "td",
+          {},
+          m.since && m.since !== m.on ? t("{from} to {to}", { from: shortDate(m.since), to: shortDate(m.on) }) : t("by {date}", { date: shortDate(m.on) }),
+        ),
       ),
     ),
   );
@@ -742,7 +1038,11 @@ function renderMoves() {
 
 function wireReferences() {
   renderMoves();
-  renderNotifyLinks();
+  // Not waited for: the links appear when the file arrives.
+  loadNotifyLinks().then((links) => {
+    NOTIFY = links;
+    renderNotifyLinks();
+  });
   const select = $("#reference-lender");
   const brands = [...BRANDS].sort((a, b) => displayName(a).localeCompare(displayName(b)));
   select.append(...brands.map((brand) => el("option", { value: brand }, displayName(brand))));
@@ -762,8 +1062,9 @@ function wireReferences() {
   };
   select.addEventListener("change", fill);
   $("#reference-product").addEventListener("change", fill);
-  const status = (text) => {
-    $("#reference-status").textContent = text;
+  const status = (say) => {
+    referenceStatus = say;
+    renderReferenceStatus();
   };
   // The user's own entries, as the shared file is kept: for a spreadsheet, another computer, or the repository.
   $("#reference-export").addEventListener("click", () => download("reference-rates.csv", referencesToCsv(REFERENCES), "text/csv"));
@@ -775,7 +1076,7 @@ function wireReferences() {
     try {
       read = importReferences(await file.text(), BRANDS);
     } catch {
-      status(`${file.name} could not be read: it is not a reference rates CSV (a lender column and a rate column).`);
+      status(() => t("{file} could not be read: it is not a reference rates CSV (a lender column and a rate column).", { file: file.name }));
       return;
     }
     // A lender in the file replaces the same lender here; the others stay.
@@ -784,13 +1085,14 @@ function wireReferences() {
     fill();
     changed();
     status(
-      `Imported ${names.length} lender${names.length === 1 ? "" : "s"}.` +
-        (read.unknown.length ? ` Not in the data, left out: ${read.unknown.join(", ")}.` : "") +
-        (read.dropped.length ? ` No usable rate, left out: ${read.dropped.join(", ")}.` : ""),
+      () =>
+        (names.length === 1 ? t("Imported {count} lender.", { count: names.length }) : t("Imported {count} lenders.", { count: names.length })) +
+        (read.unknown.length ? t(" Not in the data, left out: {lenders}.", { lenders: read.unknown.join(t(", ")) }) : "") +
+        (read.dropped.length ? t(" No usable rate, left out: {lenders}.", { lenders: read.dropped.join(t(", ")) }) : ""),
     );
   });
   $("#reference-save").addEventListener("click", () => {
-    status("");
+    status(null);
     const entry = {};
     for (const [kind] of REFERENCE_KINDS) {
       const rate = parseFloat(input(kind).value);
@@ -813,15 +1115,17 @@ function wireReferences() {
 
 // ---------- client book ----------
 
+// What to do about a loan, and how its tag looks. The names are English: actionLabel puts
+// them in the language in use.
 const STATUS = {
-  expiring: ["Fixed rate ending", "tag expiring"],
-  reprice: ["Ask lender to reprice", "tag reprice"],
-  refinance: ["Refinance candidate", "tag refi"],
-  break: ["Ask for a break-cost quote", "tag breakq"],
-  ok: ["OK", "tag ok"],
-  fixed: ["Fixed", "tag none"],
-  none: ["No match", "tag none"],
-  error: ["Fix row", "tag err"],
+  expiring: [N_("Fixed rate ending"), "tag expiring"],
+  reprice: [N_("Ask lender to reprice"), "tag reprice"],
+  refinance: [N_("Refinance candidate"), "tag refi"],
+  break: [N_("Ask for a break-cost quote"), "tag breakq"],
+  ok: [N_("OK"), "tag ok"],
+  fixed: [N_("Fixed"), "tag none"],
+  none: [N_("No match"), "tag none"],
+  error: [N_("Fix row"), "tag err"],
 };
 // Statuses that name a product to move to; all but "expiring" also state a saving.
 const HAS_TARGET = new Set(["reprice", "refinance", "break", "expiring"]);
@@ -831,8 +1135,9 @@ const HAS_SAVING = new Set(["reprice", "refinance", "break"]);
 const hasSaving = (r) => HAS_SAVING.has(r.status) || (r.status === "expiring" && r.revert != null && r.annual > 0);
 
 function actionLabel(r) {
-  if (r.status !== "expiring") return STATUS[r.status][0];
-  return r.daysLeft === 0 ? "Fixed rate ends today" : `Fixed rate ends in ${r.daysLeft} day${r.daysLeft === 1 ? "" : "s"}`;
+  if (r.status !== "expiring") return t(STATUS[r.status][0]);
+  if (r.daysLeft === 0) return t("Fixed rate ends today");
+  return r.daysLeft === 1 ? t("Fixed rate ends in {days} day", { days: r.daysLeft }) : t("Fixed rate ends in {days} days", { days: r.daysLeft });
 }
 
 function renderBook(records) {
@@ -870,7 +1175,7 @@ function renderBook(records) {
           {},
           el("span", { class: cls }, actionLabel(r)),
           r.clawback ? " " : "",
-          r.clawback ? el("span", { class: "tag clawback" }, "Clawback window") : "",
+          r.clawback ? el("span", { class: "tag clawback" }, t("Clawback window")) : "",
           r.note ? el("div", { class: "note" }, r.note) : "",
         ),
         el("td", {}, target ? `${displayName(target.row.brand)} · ${target.row.product}` : ""),
@@ -890,29 +1195,54 @@ function renderBook(records) {
   const expiring = lastScan.filter((r) => r.status === "expiring").length;
   const clawback = lastScan.filter((r) => r.clawback).length;
   const breaks = lastScan.filter((r) => r.status === "break").length;
+  const paying = {
+    flagged: flagged.length,
+    total: lastScan.length,
+    threshold: threshold.toFixed(2),
+    saving: money.format(total),
+    reprice,
+  };
+  const netting = { costs: money.format(switchCost()), count: refi.length, net: money.format(refiNet) };
   $("#book-summary").replaceChildren(
     el(
       "p",
       { class: "headline" },
-      `${flagged.length} of ${lastScan.length} clients pay at least ${threshold.toFixed(2)}% more than a published rate${PANEL ? " at their lender or on your panel" : ""}`,
-      flagged.length ? ` — ${money.format(total)}/year in total. ${reprice} can start with a repricing request to their current lender.` : ".",
+      flagged.length
+        ? PANEL
+          ? t(
+              "{flagged} of {total} clients pay at least {threshold}% more than a published rate at their lender or on your panel — {saving}/year in total. {reprice} can start with a repricing request to their current lender.",
+              paying,
+            )
+          : t(
+              "{flagged} of {total} clients pay at least {threshold}% more than a published rate — {saving}/year in total. {reprice} can start with a repricing request to their current lender.",
+              paying,
+            )
+        : PANEL
+          ? t("{flagged} of {total} clients pay at least {threshold}% more than a published rate at their lender or on your panel.", paying)
+          : t("{flagged} of {total} clients pay at least {threshold}% more than a published rate.", paying),
     ),
     refi.length
       ? el(
           "p",
           {},
-          `After lender fees${countedCashback() ? ", cashbacks" : ""} and ${money.format(switchCost())} switching costs each, the ${refi.length} refinance ` +
-            `candidate${refi.length === 1 ? "" : "s"} net ${money.format(refiNet)} in the first year.`,
+          countedCashback()
+            ? refi.length === 1
+              ? t("After lender fees, cashbacks and {costs} switching costs each, the {count} refinance candidate net {net} in the first year.", netting)
+              : t("After lender fees, cashbacks and {costs} switching costs each, the {count} refinance candidates net {net} in the first year.", netting)
+            : refi.length === 1
+              ? t("After lender fees and {costs} switching costs each, the {count} refinance candidate net {net} in the first year.", netting)
+              : t("After lender fees and {costs} switching costs each, the {count} refinance candidates net {net} in the first year.", netting),
         )
       : "",
     expiring
       ? el(
           "p",
           {},
-          `${expiring} fixed rate${expiring === 1 ? " ends" : "s end"} within ${fixedWindowDays} days: ` +
-            "the target is the variable rate to ask for at rollover." +
+          (expiring === 1
+            ? t("{count} fixed rate ends within {days} days: the target is the variable rate to ask for at rollover.", { count: expiring, days: fixedWindowDays })
+            : t("{count} fixed rates end within {days} days: the target is the variable rate to ask for at rollover.", { count: expiring, days: fixedWindowDays })) +
             (lastScan.some((r) => r.status === "expiring" && r.revert)
-              ? " The saving is against the rate the loan rolls to: the contract's where the file gives one, otherwise an estimate read from the lender's comparison rates."
+              ? t(" The saving is against the rate the loan rolls to: the contract's where the file gives one, otherwise an estimate read from the lender's comparison rates.")
               : ""),
         )
       : "",
@@ -920,20 +1250,33 @@ function renderBook(records) {
       ? el(
           "p",
           {},
-          `${breaks} fixed loan${breaks === 1 ? "" : "s"} could be worth breaking: a lower variable rate would repay the ` +
-            "estimated break cost before the fixed term ends. The break cost is a rule-of-thumb estimate from the " +
-            "lender's current fixed rates; get the lender's quote before advising.",
+          breaks === 1
+            ? t(
+                "{count} fixed loan could be worth breaking: a lower variable rate would repay the estimated break cost before the fixed term ends. The break cost is a rule-of-thumb estimate from the lender's current fixed rates; get the lender's quote before advising.",
+                { count: breaks },
+              )
+            : t(
+                "{count} fixed loans could be worth breaking: a lower variable rate would repay the estimated break cost before the fixed term ends. The break cost is a rule-of-thumb estimate from the lender's current fixed rates; get the lender's quote before advising.",
+                { count: breaks },
+              ),
         )
       : "",
     clawback
       ? el(
           "p",
           {},
-          `${clawback} client${clawback === 1 ? "" : "s"} who would have to change lender settled within the last ` +
-            `${clawbackMonths} months: check for a commission clawback first.`,
+          clawback === 1
+            ? t("{count} client who would have to change lender settled within the last {months} months: check for a commission clawback first.", {
+                count: clawback,
+                months: clawbackMonths,
+              })
+            : t("{count} clients who would have to change lender settled within the last {months} months: check for a commission clawback first.", {
+                count: clawback,
+                months: clawbackMonths,
+              }),
         )
       : "",
-    errors ? el("p", { class: "muted" }, `${errors} row(s) need fixing; see "Fix row".`) : "",
+    errors ? el("p", { class: "muted" }, t("{count} row(s) need fixing; see \"Fix row\".", { count: errors })) : "",
   );
   $("#download").disabled = !lastScan.length;
 }
@@ -968,8 +1311,10 @@ function downloadResults() {
     "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "cashback_closes", "cashback_settle", "cashback_repayable", "cashback_left_out", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "revert_rate_from", "est_break_cost", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
+  // The column names and the values a spreadsheet filters on ("yes", "never", "contract",
+  // "estimate") are the same in both languages; the action and the note are as on screen.
   for (const r of lastScan) {
-    const t = HAS_TARGET.has(r.status) ? r.target : null;
+    const target = HAS_TARGET.has(r.status) ? r.target : null;
     lines.push(
       [
         r.loan.client,
@@ -977,11 +1322,11 @@ function downloadResults() {
         r.loan.balance,
         r.loan.rate,
         actionLabel(r),
-        t ? displayName(t.row.brand) : "",
-        t ? t.row.product : "",
-        t ? t.row.rate : "",
+        target ? displayName(target.row.brand) : "",
+        target ? target.row.product : "",
+        target ? target.row.rate : "",
         r.annual ? Math.round(r.annual) : "",
-        ...netCells(r, hasSaving(r) ? t : null),
+        ...netCells(r, hasSaving(r) ? target : null),
         r.loan.fixedUntil != null ? isoDay(r.loan.fixedUntil) : "",
         r.revert ? r.revert.low : "",
         r.revert ? (r.revert.contract ? "contract" : "estimate") : "",
@@ -1055,11 +1400,14 @@ function renderColumns() {
   if (!rawRecords.length) return;
   const missing = missingColumns(columns);
   const used = BOOK_FIELDS.filter((f) => columns[f.key]).length;
-  $("#columns-count").textContent = missing.length ? `${missing.length} to choose` : `${used} matched`;
+  $("#columns-count").textContent = missing.length ? t("{count} to choose", { count: missing.length }) : t("{count} matched", { count: used });
   const warn = $("#columns-missing");
   warn.hidden = !missing.length;
+  // missingColumns gives the fields' names in the language in use.
   warn.textContent = missing.length
-    ? `Not found in this file: ${missing.join(", ")}. Choose the column for each, or a value for every row where one is offered.`
+    ? t("Not found in this file: {fields}. Choose the column for each, or a value for every row where one is offered.", {
+        fields: missing.join(t(", ")),
+      })
     : "";
   if (missing.length) box.open = true;
   const firstValue = (header) => rawRecords.find((rec) => rec[header])?.[header] ?? "";
@@ -1068,14 +1416,15 @@ function renderColumns() {
       const select = el(
         "select",
         { "data-field": field.key },
-        el("option", { value: "" }, "— not in this file —"),
-        ...(field.fill ?? []).map(([value, label]) => el("option", { value }, label)),
+        el("option", { value: "" }, t("— not in this file —")),
+        ...(field.fill ?? []).map(([value, label]) => el("option", { value }, t(label))),
         ...fileHeaders.map((h) => el("option", { value: h }, h)),
       );
       select.value = columns[field.key] ?? "";
       const from = columns[field.key];
-      const example = from && !from.startsWith("=") ? `e.g. ${firstValue(from) || "(blank)"}` : "";
-      return el("label", {}, field.need ? `${field.label} *` : field.label, select, el("span", { class: "eg" }, example));
+      const example = from && !from.startsWith("=") ? t("e.g. {value}", { value: firstValue(from) || t("(blank)") }) : "";
+      // The fields' names in BOOK_FIELDS are English.
+      return el("label", {}, field.need ? `${t(field.label)} *` : t(field.label), select, el("span", { class: "eg" }, example));
     }),
   );
 }
@@ -1096,9 +1445,30 @@ async function loadBook(text) {
 // ---------- wiring ----------
 
 function selectTab(name) {
-  for (const t of ["check", "book"]) {
-    $(`#tab-${t}`).setAttribute("aria-selected", String(t === name));
-    $(`#panel-${t}`).hidden = t !== name;
+  for (const tab of ["check", "book"]) {
+    $(`#tab-${tab}`).setAttribute("aria-selected", String(tab === name));
+    $(`#panel-${tab}`).hidden = tab !== name;
+  }
+}
+
+/**
+ * What the page says about the data file itself: the line under the title, the footer, and
+ * why a control is switched off when the file is from before that part was collected.
+ */
+function renderMeta() {
+  const fetched = new Date(DATA.fetchedAt);
+  $("#data-meta").textContent = t("{rates} published rates from {lenders} lenders · fetched {when}", {
+    rates: DATA.rows.length.toLocaleString(),
+    lenders: BRANDS.length,
+    when: fetched.toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" }),
+  });
+  const missing = DATA.brands.filter((b) => b.error && !b.products).map((b) => displayName(b.name));
+  $("#coverage").textContent =
+    (missing.length ? t("Not reachable at fetch time: {lenders}.", { lenders: missing.join(t(", ")) }) : "") +
+    (DATA.fees ? "" : t(" Lender fees are not in this data yet, so net figures count switching costs only."));
+  if (!DATA.offset) $("#offset-needed").parentElement.title = t("Offset information is not in this data yet.");
+  if (!DATA.cashback) {
+    for (const mode of [$("#cashback-mode"), $("#book-cashback-mode")]) mode.parentElement.title = t("Cashback offers are not in this data yet.");
   }
 }
 
@@ -1112,15 +1482,8 @@ async function init() {
     for (const row of DATA.rows) row.offset = offset.has(feeKey(row));
   } else {
     $("#offset-needed").disabled = true;
-    $("#offset-needed").parentElement.title = "Offset information is not in this data yet.";
   }
-
-  const fetched = new Date(DATA.fetchedAt);
-  $("#data-meta").textContent =
-    `${DATA.rows.length.toLocaleString()} published rates from ${BRANDS.length} lenders · ` +
-    `fetched ${fetched.toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}`;
-  const missing = DATA.brands.filter((b) => b.error && !b.products).map((b) => displayName(b.name));
-  if (missing.length) $("#coverage").textContent = `Not reachable at fetch time: ${missing.join(", ")}.`;
+  renderMeta();
 
   const select = $("#lender-select");
   for (const b of BRANDS) select.append(el("option", { value: b }, displayName(b)));
@@ -1181,16 +1544,10 @@ async function init() {
     renderCheck();
     if (lastRecords) renderBook(lastRecords);
   });
-  if (!DATA.fees) {
-    $("#coverage").textContent += " Lender fees are not in this data yet, so net figures count switching costs only.";
-  }
   // One cashback choice, shown on both tabs. The form's own listener redraws the one-loan tab.
   const cashbackModes = [$("#cashback-mode"), $("#book-cashback-mode")];
   for (const mode of cashbackModes) {
-    if (!DATA.cashback) {
-      mode.disabled = true;
-      mode.parentElement.title = "Cashback offers are not in this data yet.";
-    }
+    if (!DATA.cashback) mode.disabled = true;
     mode.addEventListener("change", () => {
       for (const other of cashbackModes) other.value = mode.value;
       renderCheck();
@@ -1201,6 +1558,16 @@ async function init() {
   renderCheck();
 }
 
+// The language first, so that nothing is shown in the wrong one: the address's ?lang=, else
+// the one chosen before in this browser, else the browser's own.
+setLanguage(startLanguage({ search: location.search, stored: storedLanguage(), browser: navigator.languages }));
+renderPage();
+$("#language").addEventListener("click", () => {
+  storeLanguage(setLanguage(SWITCH[language()].to));
+  renderPage();
+});
+
 init().catch((err) => {
-  $("#data-meta").textContent = `Could not load rate data: ${err.message}`;
+  loadError = err;
+  renderPage();
 });

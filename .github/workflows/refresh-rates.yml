@@ -33,7 +33,7 @@ jobs:
       - name: Tests
         run: |
           python -m unittest discover -s tests -t .
-          node --test tests/compare.test.mjs
+          node --test tests/compare.test.mjs tests/i18n.test.mjs
 
       - name: Fetch rates
         run: |

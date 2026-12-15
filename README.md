@@ -528,11 +528,33 @@ The site is static (`site/`): `compare.mjs` holds the matching and repayment mat
 python -m http.server 8177 --directory site
 ```
 
+## Languages
+
+The page is in English and Chinese. The button at the top right ("中文" / "English")
+switches between them without reloading: what was typed, the loaded book and the tables
+stay, and the notes are written again in the new language. The page starts in Chinese for
+a browser set to Chinese and in English for any other. The choice is then kept in the
+browser, and `?lang=zh` or `?lang=en` in the address overrides both, for a link to send to
+someone.
+
+English is the text written in the code. `t("…")` in `site/i18n.mjs` looks up the Chinese
+for it in `site/lang/zh-logic.mjs` (what `compare.mjs` says: notes, labels, messages) and
+`site/lang/zh-page.mjs` (the page itself). A text with no translation is shown in English.
+`tests/i18n.test.mjs` fails when a text in the code or the page has no translation, when a
+translation is left over from a text that has gone, or when one loses a `{value}` or a tag
+of its English. To change a wording, edit the Chinese on the right of its line. Static text
+in `index.html` is marked `data-i18n` (plain text), `data-i18n-html` (text with tags in it)
+or `data-i18n-attr="placeholder"`.
+
+Not translated: lender and product names (they come from the data), the column names and
+file names of CSV files, and what the weekly refresh sends: the issue, the email and the
+chat post are in English. A book's notes download in the language on screen.
+
 ## Tests
 
 ```
 python -m unittest discover -s tests -t .
-node --test tests/compare.test.mjs
+node --test tests/compare.test.mjs tests/i18n.test.mjs
 ```
 
 ## Limits
