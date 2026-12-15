@@ -140,7 +140,8 @@
           Optional columns: <code>annual_fee</code> (package or service fees the client pays today),
           <code>offset</code> (<code>yes</code> when the client uses an offset account),
           <code>fixed_until</code> (last day of a fixed rate, e.g. <code>2027-03-31</code> or
-          <code>31/03/2027</code>; leave blank for variable loans).
+          <code>31/03/2027</code>; leave blank for variable loans), <code>settled</code> (settlement
+          date of a loan you wrote, to watch the clawback window).
         </p>
         <div class="actions">
           <label class="button">Choose CSV<input type="file" id="book-file" accept=".csv,text/csv" hidden /></label>
@@ -153,6 +154,9 @@
           </label>
           <label class="inline">Fixed rates ending within
             <input type="number" id="fixed-window" value="90" step="30" min="0" max="730" /> days
+          </label>
+          <label class="inline">Clawback window
+            <input type="number" id="clawback-months" value="24" step="6" min="0" max="60" /> months
           </label>
           <button type="button" id="download" disabled>Download results</button>
         </div>

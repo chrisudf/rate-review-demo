@@ -303,6 +303,16 @@ export function isoDay(day) {
   return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
 }
 
+/** Whole months from one day number to a later one: 31 Jan to 28 Feb is 0, to 1 Mar is 1. */
+export function monthsBetween(from, to) {
+  const a = new Date(from * DAY_MS);
+  const b = new Date(to * DAY_MS);
+  const months = (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + b.getUTCMonth() - a.getUTCMonth();
+  return b.getUTCDate() < a.getUTCDate() ? months - 1 : months;
+}
+
+const monthsAgo = (n) => (n < 1 ? "less than a month ago" : n === 1 ? "1 month ago" : `${n} months ago`);
+
 /** Validate one CSV row into a loan, or return {error}. */
 export function toLoan(rec, brandNames) {
   const loan = {
@@ -316,6 +326,7 @@ export function toLoan(rec, brandNames) {
     annualFee: num(rec.annual_fee) || 0, // optional column: package or service fees paid today
     offset: YES.has(squash(rec.offset)), // optional column: the client uses an offset account
     fixedUntil: parseDate(rec.fixed_until), // optional column: last day of a fixed-rate term
+    settled: parseDate(rec.settled), // optional column: settlement date of a loan the broker wrote
     purpose: PURPOSES[squash(rec.purpose)] ?? null,
     repayment: REPAYMENTS[squash(rec.repayment)] ?? null,
     type: "VARIABLE",
@@ -327,6 +338,7 @@ export function toLoan(rec, brandNames) {
   if (!loan.purpose) problems.push("purpose");
   if (!loan.repayment) problems.push("repayment");
   if (rec.fixed_until && loan.fixedUntil == null) problems.push("fixed_until (a date, e.g. 2027-03-31 or 31/03/2027)");
+  if (rec.settled && loan.settled == null) problems.push("settled (a date, e.g. 2025-06-30 or 30/06/2025)");
   if (Number.isNaN(loan.lvr)) loan.lvr = null;
   return problems.length ? { ...loan, error: `check ${problems.join(", ")}` } : loan;
 }
@@ -345,12 +357,25 @@ export function toLoan(rec, brandNames) {
  *                stated, since the rate the loan would revert to is not known.
  *  - "fixed":    the term ends later.
  * Once the date has passed the loan is scanned as variable.
+ *
+ * A client with a `settled` date less than `clawbackMonths` ago is inside the clawback window:
+ * moving them to another lender can cost the broker the upfront commission. A refinance
+ * candidate there becomes a reprice if the current lender publishes anything lower at all;
+ * otherwise it stays a candidate and is marked `clawback`. 0 months turns this off.
  */
 export function scanBook(
   records,
   rows,
   brandNames,
-  { threshold = 0.25, panel = null, fees = null, switchCost = 0, today = new Date(), fixedWindowDays = 90 } = {},
+  {
+    threshold = 0.25,
+    panel = null,
+    fees = null,
+    switchCost = 0,
+    today = new Date(),
+    fixedWindowDays = 90,
+    clawbackMonths = 24,
+  } = {},
 ) {
   const now = dayOf(today);
   const results = records.map((rec) => {
@@ -363,6 +388,10 @@ export function scanBook(
     const { best, atLender } = checkLoan(rows, loan, { limit: 1, panel, fees, switchCost });
     const noMatch = panel ? "no matching published rate on the panel" : "no matching published rate";
     const unknownLender = loan.lenderInput && !loan.lender ? `no published rates for "${loan.lenderInput}" in this data` : null;
+    // A settlement date in the future is a typo, not a clawback risk.
+    const settledMonths = loan.settled == null || loan.settled > now ? null : monthsBetween(loan.settled, now);
+    const inClawback = settledMonths != null && settledMonths < clawbackMonths;
+    const settledNote = inClawback ? `settled ${monthsAgo(settledMonths)}, inside the ${clawbackMonths}-month clawback window` : null;
     if (daysLeft != null && daysLeft >= 0) {
       const target = atLender ?? best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
@@ -371,7 +400,10 @@ export function scanBook(
       }
       if (!target) notes.push(noMatch);
       if (unknownLender) notes.push(unknownLender);
-      return { loan, best, atLender, status: "expiring", target, annual: 0, daysLeft, note: notes.join("; ") };
+      // Rolling over with the same lender is safe; the only target being another lender is not.
+      const clawback = inClawback && !atLender && Boolean(best);
+      if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);
+      return { loan, best, atLender, status: "expiring", target, annual: 0, daysLeft, clawback, note: notes.join("; ") };
     }
     if (!best && !atLender) return { loan, status: "none", note: noMatch, annual: 0 };
     let status = "ok";
@@ -385,6 +417,18 @@ export function scanBook(
     const notes = [];
     if (daysLeft != null) notes.push(`fixed term ended ${isoDay(loan.fixedUntil)}: check the rate is the current one`);
     if (unknownLender) notes.push(unknownLender);
+    let clawback = false;
+    if (status === "refinance" && inClawback) {
+      if (atLender && atLender.gap > 0) {
+        // Any saving from the current lender beats losing the commission.
+        notes.push(`${settledNote}: reprice first (${displayName(best.row.brand)} publishes ${best.row.rate.toFixed(2)}%)`);
+        status = "reprice";
+        target = atLender;
+      } else {
+        clawback = true;
+        notes.push(`${settledNote}: refinancing may claw back commission`);
+      }
+    }
     // Without an LVR every tier matches, so the target may be a low-LVR rate the client can't get.
     if (loan.lvr == null && status !== "ok") notes.push("LVR unknown: target assumes the best LVR tier");
     if (status === "refinance" && target.net.firstYear < 0) {
@@ -395,7 +439,7 @@ export function scanBook(
       );
     }
     const note = notes.join("; ");
-    return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, note };
+    return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, clawback, note };
   });
   // Fixed rates about to end come first, soonest first: they have a deadline.
   const order = { expiring: 0, reprice: 1, refinance: 2, ok: 3, fixed: 4, none: 5, error: 6 };

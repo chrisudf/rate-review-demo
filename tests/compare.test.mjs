@@ -9,6 +9,7 @@ import {
   lenderDeals,
   matches,
   monthlyRepayment,
+  monthsBetween,
   netSavings,
   parseCsv,
   parseDate,
@@ -418,4 +419,68 @@ test("scanBook handles fixed rates by how soon they end", () => {
   });
   assert.equal(wide[0].status, "expiring");
   assert.match(wide[0].note, /lowest on the panel/);
+});
+
+test("monthsBetween counts whole months", () => {
+  const d = parseDate;
+  assert.equal(monthsBetween(d("2025-01-31"), d("2025-02-28")), 0);
+  assert.equal(monthsBetween(d("2025-01-31"), d("2025-03-01")), 1);
+  assert.equal(monthsBetween(d("2025-01-15"), d("2027-01-14")), 23);
+  assert.equal(monthsBetween(d("2025-01-15"), d("2027-01-15")), 24);
+  assert.equal(monthsBetween(d("2027-01-15"), d("2027-01-15")), 0);
+});
+
+test("scanBook keeps recently settled loans away from a refinance", () => {
+  const rows = [row({ brand: "Westpac", rate: 6.8 }), row({ brand: "Cheap Bank", rate: 6.1 })];
+  const brands = ["Westpac", "Cheap Bank"];
+  const base = { lender: "Westpac", balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const today = new Date(2027, 0, 15);
+  const book = [
+    { ...base, client: "old", rate: "6.9", settled: "2024-06-30" },
+    { ...base, client: "no date", rate: "6.9" },
+    { ...base, client: "recent", rate: "6.9", settled: "15/04/2026" }, // lender is 0.10 lower: under the threshold
+    { ...base, client: "stuck", rate: "6.7", settled: "2026-12-20" }, // lender has nothing lower
+    { ...base, client: "edge", rate: "6.7", settled: "2025-01-15" }, // exactly 24 months: outside
+    { ...base, client: "typo", rate: "6.7", settled: "2028-01-01" },
+  ];
+  const by = Object.fromEntries(scanBook(book, rows, brands, { today }).map((r) => [r.loan.client, r]));
+  assert.equal(by.old.status, "refinance");
+  assert.equal(by.old.clawback, false);
+  assert.equal(by["no date"].status, "refinance");
+  // Inside the window with a lower rate at the current lender: reprice instead.
+  assert.equal(by.recent.status, "reprice");
+  assert.equal(by.recent.target.row.brand, "Westpac");
+  assert.equal(by.recent.clawback, false);
+  assert.match(by.recent.note, /settled 9 months ago, inside the 24-month clawback window: reprice first \(Cheap Bank publishes 6\.10%\)/);
+  // Inside the window and only another lender is cheaper: still a candidate, but marked.
+  assert.equal(by.stuck.status, "refinance");
+  assert.equal(by.stuck.clawback, true);
+  assert.match(by.stuck.note, /settled less than a month ago.*may claw back commission/);
+  assert.equal(by.edge.clawback, false);
+  assert.equal(by.typo.clawback, false);
+  // A shorter window, or none, lets them through.
+  const short = scanBook(book, rows, brands, { today, clawbackMonths: 6 });
+  assert.equal(short.find((r) => r.loan.client === "recent").status, "refinance");
+  assert.equal(short.find((r) => r.loan.client === "stuck").clawback, true);
+  assert.ok(scanBook(book, rows, brands, { today, clawbackMonths: 0 }).every((r) => !r.clawback));
+  assert.match(toLoan({ ...base, rate: "6.9", settled: "last June" }, brands).error, /settled/);
+});
+
+test("scanBook marks a fixed rate ending inside the clawback window only when it must move lender", () => {
+  const rows = [row({ brand: "Westpac", rate: 6.8 }), row({ brand: "Cheap Bank", rate: 6.1 })];
+  const base = { balance: "500000", rate: "5.9", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const dates = { fixed_until: "2027-02-01", settled: "2026-02-01" };
+  const out = scanBook(
+    [
+      { ...base, ...dates, client: "stays", lender: "Westpac" },
+      { ...base, ...dates, client: "moves", lender: "Gone Bank" },
+    ],
+    rows,
+    ["Westpac", "Cheap Bank"],
+    { today: new Date(2027, 0, 15) },
+  );
+  const by = Object.fromEntries(out.map((r) => [r.loan.client, r]));
+  assert.equal(by.stays.clawback, false);
+  assert.equal(by.moves.clawback, true);
+  assert.match(by.moves.note, /clawback window/);
 });

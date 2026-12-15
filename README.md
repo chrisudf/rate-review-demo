@@ -78,6 +78,20 @@ variable rates, because leaving early has break costs:
 
 The sample book writes its dates relative to today (`{today+40d}`); a real CSV needs real dates.
 
+### Clawback window
+
+Lenders can take back the upfront commission when a loan is refinanced away soon after it
+settles, commonly within the first 12 to 24 months; the terms vary by lender and aggregator.
+Give a loan you wrote a `settled` date in the CSV and set the window (24 months by default,
+0 to turn it off). For a refinance candidate inside the window:
+
+- if the current lender publishes any lower rate, even under the threshold, the action becomes
+  **Ask lender to reprice**, with the cheaper lender named in the note;
+- otherwise it stays a **Refinance candidate** with a **Clawback window** tag.
+
+A fixed rate ending inside the window gets the tag only when its lender has no rate to roll on
+to. The tool does not estimate the clawback amount.
+
 ### Net saving
 
 The saving after fees is the repayment saving, less the difference in yearly fees, less what it

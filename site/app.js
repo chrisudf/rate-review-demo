@@ -404,12 +404,14 @@ function actionLabel(r) {
 function renderBook(records) {
   const threshold = parseFloat($("#threshold").value) || 0;
   const fixedWindowDays = Math.max(0, parseFloat($("#fixed-window").value) || 0);
+  const clawbackMonths = Math.max(0, parseFloat($("#clawback-months").value) || 0);
   lastScan = scanBook(records, DATA.rows, BRANDS, {
     threshold,
     panel: PANEL,
     fees: DATA.fees,
     switchCost: switchCost(),
     fixedWindowDays,
+    clawbackMonths,
   });
   const body = $("#book tbody");
   body.replaceChildren();
@@ -425,7 +427,14 @@ function renderBook(records) {
         el("td", {}, r.loan.lender ? displayName(r.loan.lender) : r.loan.lenderInput),
         el("td", { class: "num" }, Number.isFinite(r.loan.balance) ? money.format(r.loan.balance) : "—"),
         el("td", { class: "num" }, Number.isFinite(r.loan.rate) ? pct(r.loan.rate) : "—"),
-        el("td", {}, el("span", { class: cls }, actionLabel(r)), r.note ? el("div", { class: "note" }, r.note) : ""),
+        el(
+          "td",
+          {},
+          el("span", { class: cls }, actionLabel(r)),
+          r.clawback ? " " : "",
+          r.clawback ? el("span", { class: "tag clawback" }, "Clawback window") : "",
+          r.note ? el("div", { class: "note" }, r.note) : "",
+        ),
         el("td", {}, target ? `${displayName(target.row.brand)} · ${target.row.product}` : ""),
         el("td", { class: "num" }, target ? pct(target.row.rate) : ""),
         el("td", { class: "num save" }, r.annual > 0 ? money.format(r.annual) : ""),
@@ -441,6 +450,7 @@ function renderBook(records) {
   const refi = flagged.filter((r) => r.status === "refinance");
   const refiNet = refi.reduce((s, r) => s + r.target.net.firstYear, 0);
   const expiring = lastScan.filter((r) => r.status === "expiring").length;
+  const clawback = lastScan.filter((r) => r.clawback).length;
   $("#book-summary").replaceChildren(
     el(
       "p",
@@ -462,6 +472,14 @@ function renderBook(records) {
           {},
           `${expiring} fixed rate${expiring === 1 ? " ends" : "s end"} within ${fixedWindowDays} days: ` +
             "the target is the variable rate to ask for at rollover.",
+        )
+      : "",
+    clawback
+      ? el(
+          "p",
+          {},
+          `${clawback} client${clawback === 1 ? "" : "s"} who would have to change lender settled within the last ` +
+            `${clawbackMonths} months: check for a commission clawback first.`,
         )
       : "",
     errors ? el("p", { class: "muted" }, `${errors} row(s) need fixing; see "Fix row".`) : "",
@@ -488,7 +506,7 @@ function netCells(r, target) {
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "net_first_year", "break_even_months", "fixed_until", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "net_first_year", "break_even_months", "fixed_until", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {
@@ -506,6 +524,7 @@ function downloadResults() {
         r.annual ? Math.round(r.annual) : "",
         ...netCells(r, HAS_SAVING.has(r.status) ? t : null),
         r.loan.fixedUntil != null ? isoDay(r.loan.fixedUntil) : "",
+        r.clawback ? "yes" : "",
         r.note ?? "",
       ]
         .map(csvCell)
@@ -592,6 +611,7 @@ async function init() {
   });
   $("#threshold").addEventListener("input", () => lastRecords && renderBook(lastRecords));
   $("#fixed-window").addEventListener("input", () => lastRecords && renderBook(lastRecords));
+  $("#clawback-months").addEventListener("input", () => lastRecords && renderBook(lastRecords));
   // One switching cost, shown on both tabs.
   $("#book-switch-cost").value = $("#switch-cost").value;
   $("#switch-cost").addEventListener("input", (e) => {
