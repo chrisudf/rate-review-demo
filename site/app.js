@@ -2,6 +2,7 @@ import {
   checkLoan,
   displayName,
   feeKey,
+  isoDay,
   lenderDeals,
   monthlyRepayment,
   parseCsv,
@@ -383,21 +384,39 @@ function wirePanel() {
 // ---------- client book ----------
 
 const STATUS = {
+  expiring: ["Fixed rate ending", "tag expiring"],
   reprice: ["Ask lender to reprice", "tag reprice"],
   refinance: ["Refinance candidate", "tag refi"],
   ok: ["OK", "tag ok"],
+  fixed: ["Fixed", "tag none"],
   none: ["No match", "tag none"],
   error: ["Fix row", "tag err"],
 };
+// Statuses that name a product to move to; only the first two also state a saving.
+const HAS_TARGET = new Set(["reprice", "refinance", "expiring"]);
+const HAS_SAVING = new Set(["reprice", "refinance"]);
+
+function actionLabel(r) {
+  if (r.status !== "expiring") return STATUS[r.status][0];
+  return r.daysLeft === 0 ? "Fixed rate ends today" : `Fixed rate ends in ${r.daysLeft} day${r.daysLeft === 1 ? "" : "s"}`;
+}
 
 function renderBook(records) {
   const threshold = parseFloat($("#threshold").value) || 0;
-  lastScan = scanBook(records, DATA.rows, BRANDS, { threshold, panel: PANEL, fees: DATA.fees, switchCost: switchCost() });
+  const fixedWindowDays = Math.max(0, parseFloat($("#fixed-window").value) || 0);
+  lastScan = scanBook(records, DATA.rows, BRANDS, {
+    threshold,
+    panel: PANEL,
+    fees: DATA.fees,
+    switchCost: switchCost(),
+    fixedWindowDays,
+  });
   const body = $("#book tbody");
   body.replaceChildren();
   for (const r of lastScan) {
-    const [label, cls] = STATUS[r.status];
-    const target = r.status === "reprice" || r.status === "refinance" ? r.target : null;
+    const cls = STATUS[r.status][1];
+    const target = HAS_TARGET.has(r.status) ? r.target : null;
+    const priced = HAS_SAVING.has(r.status) ? target : null;
     body.append(
       el(
         "tr",
@@ -406,12 +425,12 @@ function renderBook(records) {
         el("td", {}, r.loan.lender ? displayName(r.loan.lender) : r.loan.lenderInput),
         el("td", { class: "num" }, Number.isFinite(r.loan.balance) ? money.format(r.loan.balance) : "—"),
         el("td", { class: "num" }, Number.isFinite(r.loan.rate) ? pct(r.loan.rate) : "—"),
-        el("td", {}, el("span", { class: cls }, label), r.note ? el("div", { class: "note" }, r.note) : ""),
+        el("td", {}, el("span", { class: cls }, actionLabel(r)), r.note ? el("div", { class: "note" }, r.note) : ""),
         el("td", {}, target ? `${displayName(target.row.brand)} · ${target.row.product}` : ""),
         el("td", { class: "num" }, target ? pct(target.row.rate) : ""),
         el("td", { class: "num save" }, r.annual > 0 ? money.format(r.annual) : ""),
-        el("td", { class: "num" }, target ? money.format(target.net.firstYear) : ""),
-        el("td", { class: "num" }, target ? breakEven(target.net, r.status === "reprice") : ""),
+        el("td", { class: "num" }, priced ? money.format(priced.net.firstYear) : ""),
+        el("td", { class: "num" }, priced ? breakEven(priced.net, r.status === "reprice") : ""),
       ),
     );
   }
@@ -421,6 +440,7 @@ function renderBook(records) {
   const errors = lastScan.filter((r) => r.status === "error").length;
   const refi = flagged.filter((r) => r.status === "refinance");
   const refiNet = refi.reduce((s, r) => s + r.target.net.firstYear, 0);
+  const expiring = lastScan.filter((r) => r.status === "expiring").length;
   $("#book-summary").replaceChildren(
     el(
       "p",
@@ -434,6 +454,14 @@ function renderBook(records) {
           {},
           `After lender fees and ${money.format(switchCost())} switching costs each, the ${refi.length} refinance ` +
             `candidate${refi.length === 1 ? "" : "s"} net ${money.format(refiNet)} in the first year.`,
+        )
+      : "",
+    expiring
+      ? el(
+          "p",
+          {},
+          `${expiring} fixed rate${expiring === 1 ? " ends" : "s end"} within ${fixedWindowDays} days: ` +
+            "the target is the variable rate to ask for at rollover.",
         )
       : "",
     errors ? el("p", { class: "muted" }, `${errors} row(s) need fixing; see "Fix row".`) : "",
@@ -460,23 +488,24 @@ function netCells(r, target) {
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "net_first_year", "break_even_months", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "net_first_year", "break_even_months", "fixed_until", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {
-    const t = r.status === "reprice" || r.status === "refinance" ? r.target : null;
+    const t = HAS_TARGET.has(r.status) ? r.target : null;
     lines.push(
       [
         r.loan.client,
         r.loan.lender ? displayName(r.loan.lender) : r.loan.lenderInput,
         r.loan.balance,
         r.loan.rate,
-        STATUS[r.status][0],
+        actionLabel(r),
         t ? displayName(t.row.brand) : "",
         t ? t.row.product : "",
         t ? t.row.rate : "",
         r.annual ? Math.round(r.annual) : "",
-        ...netCells(r, t),
+        ...netCells(r, HAS_SAVING.has(r.status) ? t : null),
+        r.loan.fixedUntil != null ? isoDay(r.loan.fixedUntil) : "",
         r.note ?? "",
       ]
         .map(csvCell)
@@ -490,6 +519,16 @@ function downloadResults() {
   a.remove();
   // Some browsers start the download asynchronously; revoking at once can cancel it.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** The sample book writes dates relative to today ("{today+40d}", "{today-9m}") so the demo never goes stale. */
+function sampleDates(text, today = new Date()) {
+  return text.replace(/\{today([+-]\d+)([dm])\}/g, (_, n, unit) => {
+    const months = unit === "m" ? Number(n) : 0;
+    const days = unit === "d" ? Number(n) : 0;
+    const date = new Date(today.getFullYear(), today.getMonth() + months, today.getDate() + days);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  });
 }
 
 let lastRecords = null;
@@ -549,9 +588,10 @@ async function init() {
     if (file) await loadBook(await file.text());
   });
   $("#load-sample").addEventListener("click", async () => {
-    await loadBook(await (await fetch("sample-book.csv")).text());
+    await loadBook(sampleDates(await (await fetch("sample-book.csv")).text()));
   });
   $("#threshold").addEventListener("input", () => lastRecords && renderBook(lastRecords));
+  $("#fixed-window").addEventListener("input", () => lastRecords && renderBook(lastRecords));
   // One switching cost, shown on both tabs.
   $("#book-switch-cost").value = $("#switch-cost").value;
   $("#switch-cost").addEventListener("input", (e) => {

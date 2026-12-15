@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import {
   bestOffers,
   checkLoan,
+  dayOf,
   feeKey,
+  isoDay,
   lenderDeals,
   matches,
   monthlyRepayment,
   netSavings,
   parseCsv,
+  parseDate,
   resolveLender,
   scanBook,
   suggestLenders,
@@ -339,4 +342,80 @@ test("scanBook reads annual_fee and notes a refinance that costs more than it sa
   assert.ok(out["worth it"].target.net.firstYear > 0);
   assert.equal(out["pays a package fee"].loan.annualFee, 395);
   assert.match(out["pays a package fee"].note, /months to recover/);
+});
+
+test("parseDate reads ISO and day-first dates, and rejects the rest", () => {
+  const day = parseDate("2027-03-31");
+  assert.equal(isoDay(day), "2027-03-31");
+  assert.equal(parseDate("31/03/2027"), day);
+  assert.equal(parseDate("31-3-27"), day);
+  assert.equal(parseDate(" 31.03.2027 "), day);
+  assert.equal(parseDate("2027-3-31"), day);
+  assert.equal(parseDate("03/31/2027"), null); // month first
+  assert.equal(parseDate("31/02/2027"), null);
+  assert.equal(parseDate("March 2027"), null);
+  assert.equal(parseDate(""), null);
+  assert.equal(parseDate(undefined), null);
+  assert.equal(dayOf(new Date(2027, 2, 31, 23, 59)), day);
+  assert.equal(parseDate("2027-04-01") - day, 1);
+});
+
+test("toLoan reads fixed_until and names a bad date", () => {
+  const base = { balance: "500000", rate: "6", years_left: "25", purpose: "OO", repayment: "PI" };
+  assert.equal(toLoan(base, BRANDS).fixedUntil, null);
+  assert.equal(isoDay(toLoan({ ...base, fixed_until: "1/7/2027" }, BRANDS).fixedUntil), "2027-07-01");
+  assert.match(toLoan({ ...base, fixed_until: "next year" }, BRANDS).error, /fixed_until/);
+});
+
+test("scanBook handles fixed rates by how soon they end", () => {
+  const rows = [row({ brand: "Westpac", rate: 6.5 }), row({ brand: "Cheap Bank", rate: 6.1 })];
+  const brands = ["Westpac", "Cheap Bank"];
+  const base = { lender: "Westpac", balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const today = new Date(2027, 0, 15);
+  const out = scanBook(
+    [
+      { ...base, client: "variable", rate: "7.2" },
+      { ...base, client: "far", rate: "5.9", fixed_until: "2028-06-30" },
+      { ...base, client: "soon", rate: "5.9", fixed_until: "15/04/2027" }, // exactly 90 days
+      { ...base, client: "sooner", rate: "7.9", fixed_until: "2027-01-15" }, // ends today
+      { ...base, client: "just outside", rate: "5.9", fixed_until: "2027-04-16" },
+      { ...base, client: "ended", rate: "7.2", fixed_until: "2027-01-14" },
+      { ...base, client: "elsewhere", lender: "", rate: "5.9", fixed_until: "2027-02-01" },
+    ],
+    rows,
+    brands,
+    { today },
+  );
+  assert.deepEqual(
+    out.map((r) => [r.loan.client, r.status]),
+    [
+      ["sooner", "expiring"],
+      ["elsewhere", "expiring"],
+      ["soon", "expiring"],
+      ["variable", "reprice"],
+      ["ended", "reprice"],
+      ["just outside", "fixed"],
+      ["far", "fixed"],
+    ],
+  );
+  const by = Object.fromEntries(out.map((r) => [r.loan.client, r]));
+  // The rollover target is the client's own lender, with the cheaper lender in the note.
+  assert.equal(by.soon.target.row.brand, "Westpac");
+  assert.equal(by.soon.daysLeft, 90);
+  assert.equal(by.soon.annual, 0);
+  assert.match(by.soon.note, /fixed until 2027-04-15; lowest elsewhere: 6\.10% at Cheap Bank/);
+  assert.equal(by.sooner.daysLeft, 0);
+  assert.equal(by.sooner.annual, 0); // a rate gap on a fixed loan is not a saving
+  assert.equal(by.elsewhere.target.row.brand, "Cheap Bank");
+  assert.equal(by.far.target, undefined);
+  assert.equal(by.far.note, "fixed until 2028-06-30");
+  assert.match(by.ended.note, /fixed term ended 2027-01-14/);
+  // A wider window pulls the next one in; a panel changes the wording.
+  const wide = scanBook([{ ...base, client: "x", rate: "5.9", fixed_until: "2027-04-16" }], rows, brands, {
+    today,
+    fixedWindowDays: 120,
+    panel: new Set(["Cheap Bank"]),
+  });
+  assert.equal(wide[0].status, "expiring");
+  assert.match(wide[0].note, /lowest on the panel/);
 });

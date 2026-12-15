@@ -272,6 +272,37 @@ const num = (v) => {
   return Number.isFinite(n) ? n : NaN;
 };
 
+const DAY_MS = 86400000;
+const pad2 = (n) => String(n).padStart(2, "0");
+
+/**
+ * A date as typed in a spreadsheet: "2027-03-31", or day first, "31/03/2027" or "31-3-27".
+ * Returns a day number (days since 1970-01-01) or null. Dates are whole days, so no time zones.
+ */
+export function parseDate(text) {
+  const s = String(text ?? "").trim();
+  let y, m, d;
+  let hit;
+  if ((hit = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) [y, m, d] = [+hit[1], +hit[2], +hit[3]];
+  else if ((hit = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(s))) {
+    [d, m, y] = [+hit[1], +hit[2], hit[3].length === 2 ? 2000 + +hit[3] : +hit[3]];
+  } else return null;
+  const time = Date.UTC(y, m - 1, d);
+  const back = new Date(time);
+  // Date.UTC rolls 31/02 over into March, and 03/31 (month first) into the wrong year: reject both.
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== m - 1 || back.getUTCDate() !== d) return null;
+  return time / DAY_MS;
+}
+
+/** The day number of a Date, by the calendar where the page is open. */
+export const dayOf = (date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
+
+/** Day number -> "2027-03-31". */
+export function isoDay(day) {
+  const date = new Date(day * DAY_MS);
+  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+
 /** Validate one CSV row into a loan, or return {error}. */
 export function toLoan(rec, brandNames) {
   const loan = {
@@ -284,6 +315,7 @@ export function toLoan(rec, brandNames) {
     lvr: num(rec.lvr),
     annualFee: num(rec.annual_fee) || 0, // optional column: package or service fees paid today
     offset: YES.has(squash(rec.offset)), // optional column: the client uses an offset account
+    fixedUntil: parseDate(rec.fixed_until), // optional column: last day of a fixed-rate term
     purpose: PURPOSES[squash(rec.purpose)] ?? null,
     repayment: REPAYMENTS[squash(rec.repayment)] ?? null,
     type: "VARIABLE",
@@ -294,26 +326,54 @@ export function toLoan(rec, brandNames) {
   if (!(loan.years > 0)) problems.push("years_left");
   if (!loan.purpose) problems.push("purpose");
   if (!loan.repayment) problems.push("repayment");
+  if (rec.fixed_until && loan.fixedUntil == null) problems.push("fixed_until (a date, e.g. 2027-03-31 or 31/03/2027)");
   if (Number.isNaN(loan.lvr)) loan.lvr = null;
   return problems.length ? { ...loan, error: `check ${problems.join(", ")}` } : loan;
 }
 
 /**
- * Scan a book of variable-rate loans. A client is flagged when a cheaper rate exists:
+ * Scan a client book. A variable-rate client is flagged when a cheaper rate exists:
  *  - "Ask lender to reprice": their own lender publishes a rate at least `threshold` lower.
  *  - "Refinance candidate":   only another lender is at least `threshold` lower.
  * With a `panel`, refinance targets come from panel lenders only; repricing is unaffected.
  * The flag is decided on the rate gap alone; `target.net` then says what is left after fees.
+ *
+ * A client with `fixed_until` still ahead is on a fixed rate and is not compared, because leaving
+ * early has break costs:
+ *  - "expiring": the term ends within `fixedWindowDays`. The target is the variable rate to ask
+ *                for at rollover (their lender's best, else the best on offer); no saving is
+ *                stated, since the rate the loan would revert to is not known.
+ *  - "fixed":    the term ends later.
+ * Once the date has passed the loan is scanned as variable.
  */
-export function scanBook(records, rows, brandNames, { threshold = 0.25, panel = null, fees = null, switchCost = 0 } = {}) {
+export function scanBook(
+  records,
+  rows,
+  brandNames,
+  { threshold = 0.25, panel = null, fees = null, switchCost = 0, today = new Date(), fixedWindowDays = 90 } = {},
+) {
+  const now = dayOf(today);
   const results = records.map((rec) => {
     const loan = toLoan(rec, brandNames);
     if (loan.error) return { loan, status: "error", note: loan.error, annual: 0 };
-    const { best, atLender } = checkLoan(rows, loan, { limit: 1, panel, fees, switchCost });
-    if (!best && !atLender) {
-      const note = panel ? "no matching published rate on the panel" : "no matching published rate";
-      return { loan, status: "none", note, annual: 0 };
+    const daysLeft = loan.fixedUntil == null ? null : loan.fixedUntil - now;
+    if (daysLeft != null && daysLeft > fixedWindowDays) {
+      return { loan, status: "fixed", note: `fixed until ${isoDay(loan.fixedUntil)}`, annual: 0, daysLeft };
     }
+    const { best, atLender } = checkLoan(rows, loan, { limit: 1, panel, fees, switchCost });
+    const noMatch = panel ? "no matching published rate on the panel" : "no matching published rate";
+    const unknownLender = loan.lenderInput && !loan.lender ? `no published rates for "${loan.lenderInput}" in this data` : null;
+    if (daysLeft != null && daysLeft >= 0) {
+      const target = atLender ?? best;
+      const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
+      if (atLender && best && best.row.rate < atLender.row.rate) {
+        notes.push(`lowest ${panel ? "on the panel" : "elsewhere"}: ${best.row.rate.toFixed(2)}% at ${displayName(best.row.brand)}`);
+      }
+      if (!target) notes.push(noMatch);
+      if (unknownLender) notes.push(unknownLender);
+      return { loan, best, atLender, status: "expiring", target, annual: 0, daysLeft, note: notes.join("; ") };
+    }
+    if (!best && !atLender) return { loan, status: "none", note: noMatch, annual: 0 };
     let status = "ok";
     let target = best ?? atLender;
     if (atLender && atLender.gap >= threshold - GAP_EPSILON) {
@@ -323,7 +383,8 @@ export function scanBook(records, rows, brandNames, { threshold = 0.25, panel = 
       status = "refinance";
     }
     const notes = [];
-    if (loan.lenderInput && !loan.lender) notes.push(`no published rates for "${loan.lenderInput}" in this data`);
+    if (daysLeft != null) notes.push(`fixed term ended ${isoDay(loan.fixedUntil)}: check the rate is the current one`);
+    if (unknownLender) notes.push(unknownLender);
     // Without an LVR every tier matches, so the target may be a low-LVR rate the client can't get.
     if (loan.lvr == null && status !== "ok") notes.push("LVR unknown: target assumes the best LVR tier");
     if (status === "refinance" && target.net.firstYear < 0) {
@@ -336,6 +397,8 @@ export function scanBook(records, rows, brandNames, { threshold = 0.25, panel = 
     const note = notes.join("; ");
     return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, note };
   });
-  const order = { reprice: 0, refinance: 1, ok: 2, none: 3, error: 4 };
-  return results.sort((a, b) => order[a.status] - order[b.status] || b.annual - a.annual);
+  // Fixed rates about to end come first, soonest first: they have a deadline.
+  const order = { expiring: 0, reprice: 1, refinance: 2, ok: 3, fixed: 4, none: 5, error: 6 };
+  const within = (a, b) => (a.daysLeft != null && b.daysLeft != null ? a.daysLeft - b.daysLeft : b.annual - a.annual);
+  return results.sort((a, b) => order[a.status] - order[b.status] || within(a, b));
 }

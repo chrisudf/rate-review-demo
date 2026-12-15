@@ -10,11 +10,11 @@ It compares a variable home-loan rate with every rate lenders publish through th
   lowest matching published rates, the best rate at the client's current lender (a repricing
   ask), and the saving per month and year. Each offer also shows the lender's published fees,
   what is left in the first year after fees, and how many months the move takes to pay back.
-- **Scan a client book**: load a CSV of variable-rate loans. Each client is marked
+- **Scan a client book**: load a CSV of loans. Each variable-rate client is marked
   *Ask lender to reprice* (their own lender publishes a rate at least the threshold lower),
   *Refinance candidate* (only another lender does) or *OK*, sorted by annual saving, with the
   net first-year figure and break-even beside it. The file is read in the browser and never
-  uploaded. Results download as CSV.
+  uploaded. Results download as CSV. Clients on a fixed rate that ends soon are listed first.
 
 ## How the data works
 
@@ -62,6 +62,21 @@ products an offset account can be linked to. That comes from the product's `OFFS
 its name; a name that rules it out ("No Offset Mortgage") wins. Products with offset carry an
 "offset" chip in the tables either way. Where a lender offers offset on its variable rate only,
 the fixed rates of that product are still listed as having it.
+
+### Fixed-rate expiry
+
+Give a loan a `fixed_until` date in the CSV (`2027-03-31` or `31/03/2027`, day first) and the
+`rate` column is read as its fixed rate. While the term runs the loan is not compared with
+variable rates, because leaving early has break costs:
+
+- ending within the window (90 days by default): **Fixed rate ends in N days**, listed first,
+  soonest first. The target is the variable rate to ask for at rollover: the lender's own best
+  published rate, with a cheaper lender named in the note. No saving is stated, because the
+  rate the loan would revert to is not published in a comparable way.
+- ending later: **Fixed**, with the date.
+- already ended: scanned as a variable loan, with a note to check the rate is the current one.
+
+The sample book writes its dates relative to today (`{today+40d}`); a real CSV needs real dates.
 
 ### Net saving
 
@@ -111,5 +126,5 @@ node --test tests/compare.test.mjs
 - Fees are picked by name, like the exclusions, and are an estimate: package fees are counted
   even where the package is optional, valuation and LMI are not counted, and cashbacks are
   ignored. A data file built before fees were collected shows switching costs only.
-- Variable rates only in the book scan; fixed-rate expiries are not tracked yet.
+- Fixed loans are tracked by expiry date only: break costs and revert rates are not estimated.
 - Not credit assistance or advice.
