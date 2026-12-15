@@ -362,6 +362,17 @@ variable rates together since last week's file. On success it commits `site/data
 and copies `site/` to `chrisudf.github.io/rate-review/` using the `PAGES_DEPLOY_KEY` secret (a
 deploy key with write access to that repository only).
 
+When the refresh records lenders moving their variable rates together, its last step opens
+an issue in this repository: "Variable rates moved: Westpac (refresh of 2026-12-22)", with
+a table of the lenders, the change for each kind of loan and the two refresh days. GitHub
+sends a new issue to everyone watching the repository's issues, so to be told, use Watch,
+then Custom, then Issues. The same table is in the run's summary on the Actions tab. The
+text comes from `python -m rates.notify NEW.json --previous OLD.json`, which prints nothing
+when there is no move the file before did not have, so a second run on a day opens no
+second issue. The step is allowed to fail: with issues turned off for the repository the
+data is still published, and only the notification is lost. Close an issue once the shared
+reference rates have been checked.
+
 The site is static (`site/`): `compare.mjs` holds the matching and repayment maths with no DOM,
 `app.js` the page.
 

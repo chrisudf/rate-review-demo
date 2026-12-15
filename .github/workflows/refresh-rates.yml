@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  issues: write # to open an issue when lenders move their variable rates
 
 concurrency:
   group: refresh-rates
@@ -93,3 +94,22 @@ jobs:
             git commit -m "rate-review: weekly CDR rate refresh $(date -u +%F)"
             git push
           fi
+
+      # Last, and allowed to fail: telling people must never stop the data being published.
+      # An issue goes by email to whoever watches this repository's issues.
+      - name: Tell watchers which lenders moved their variable rates
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous="$RUNNER_TEMP/previous.json"
+          python -m rates.notify site/data/rates.json --previous "$previous" \
+            --site https://chrisudf.github.io/rate-review/ > "$RUNNER_TEMP/moves.md"
+          if [ ! -s "$RUNNER_TEMP/moves.md" ]; then
+            echo "no lender moved its variable rates together"
+            exit 0
+          fi
+          cat "$RUNNER_TEMP/moves.md" >> "$GITHUB_STEP_SUMMARY"
+          title="$(python -m rates.notify site/data/rates.json --previous "$previous" --title)"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/moves.md"
