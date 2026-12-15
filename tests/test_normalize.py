@@ -3,6 +3,8 @@ import unittest
 from rates.build import build
 from rates.normalize import (
     cashback_direct_only,
+    cashback_purpose,
+    cashback_tiers,
     duration_months,
     excluded_product,
     fee_key,
@@ -325,13 +327,99 @@ class CashbackChannelTest(unittest.TestCase):
         self.assertEqual(offers(cashback("2500"))["open"], {"min": 2500, "max": 2500})  # says nothing: open
 
 
+class CashbackTiersTest(unittest.TestCase):
+    def test_one_tier_per_feature(self):
+        self.assertEqual(
+            cashback_tiers("$2,000 cashback for eligible loans from $400,000 to $699,999. Available for refinance.", [2000.0]),
+            [{"amount": 2000, "minLoan": 400000, "maxLoan": 699999}],
+        )
+        self.assertEqual(
+            cashback_tiers("$3,000 cashback for eligible loans of $700,000 or more. Terms apply.", [3000.0]),
+            [{"amount": 3000, "minLoan": 700000}],
+        )
+        self.assertEqual(
+            cashback_tiers("$4,000 cashback for new purchase or refinance home loans. Min loan size $750,000. Max LVR 80%.", [4000.0]),
+            [{"amount": 4000, "minLoan": 750000, "maxLvr": 80}],
+        )
+
+    def test_several_tiers_in_one_feature(self):
+        text = (
+            "Switching to Greater Bank could score you up to $2,500 cashback. Applicable for eligible owner occupied and "
+            "investment home loans. $2,000 cashback for loans ≥$250,000 with LVR of less than or equal to 80%, or $2,500 "
+            "cashback for loans ≥$500,000 with LVR of less than or equal to 80%. Only one (1) Cashback Payment per eligible loan."
+        )
+        self.assertEqual(
+            cashback_tiers(text, [2500.0]),
+            [{"amount": 2000, "minLoan": 250000, "maxLvr": 80}, {"amount": 2500, "minLoan": 500000, "maxLvr": 80}],
+        )
+
+    def test_no_amount_in_the_wording_is_one_tier_at_the_low_end(self):
+        self.assertEqual(cashback_tiers("Online cashback offer available on eligible loans.", [2500.0, 3000.0]), [{"amount": 2500}])
+        self.assertEqual(
+            cashback_tiers("A cashback payment of $2,500 for applications greater than $250,000 with a Loan to Value Ratio (LVR) of equal to or less than 95%.", [2500.0]),
+            [{"amount": 2500, "minLoan": 250000, "maxLvr": 95}],
+        )
+        self.assertEqual(cashback_tiers("Loans up to $1,000,000 only.", [1500.0]), [{"amount": 1500, "maxLoan": 1000000}])
+        self.assertEqual(cashback_tiers("", [2000.0]), [{"amount": 2000}])
+
+    def test_purpose(self):
+        self.assertEqual(cashback_purpose("The $2000 BOQ Classic Refinance Cashback offer is being extended"), "refinance")
+        self.assertEqual(cashback_purpose("for customers who refinance from another financial institution"), "refinance")
+        self.assertEqual(cashback_purpose("Switching to Greater Bank could score you up to $2,500 cashback."), "refinance")
+        self.assertEqual(cashback_purpose("$1,500 cashback when you purchase a home with us."), "purchase")
+        self.assertEqual(cashback_purpose("Available to home buyers only."), "purchase")
+        self.assertIsNone(cashback_purpose("$2,000 cashback for new purchase or refinance home loans."))
+        self.assertIsNone(cashback_purpose("Online cashback offer available on eligible loans."))
+
+    def test_product_tiers_span_features_and_drop_purchase_only_offers(self):
+        offers = lambda *features: product_cashback(product(features=list(features)))
+        got = offers(
+            cashback("2000.00", "$2,000 cashback for eligible loans from $400,000 to $699,999. Applied for directly with us."),
+            cashback("3000.00", "$3,000 cashback for eligible loans of $700,000 or more. Applied for directly with us."),
+            cashback("1500", "$1,500 cashback when you purchase a home."),
+        )
+        self.assertEqual((got["min"], got["max"], got["open"]), (2000, 3000, None))
+        self.assertEqual(
+            got["tiers"],
+            [
+                {"amount": 2000, "minLoan": 400000, "maxLoan": 699999, "direct": True},
+                {"amount": 3000, "minLoan": 700000, "direct": True},
+            ],
+        )
+        self.assertIsNone(offers(cashback("1500", "$1,500 cashback when you purchase a home.")))
+        # Tiers written inside one feature widen the range past the published value.
+        inside = offers(cashback("2500.00", "$2,000 cashback for loans ≥$250,000, or $2,500 cashback for loans ≥$500,000."))
+        self.assertEqual((inside["min"], inside["max"]), (2000, 2500))
+        # The same loans published with two amounts: the lower one counts.
+        typo = offers(
+            cashback("2000", "$2,000 cashback. Loans from $250,000 to $499,999. Max LVR 80%."),
+            cashback("3000", "$3,000 cashback. Loans from $250,000 to $499,999. Max LVR 80%."),
+            cashback("4000", "$4,000 cashback. Min loan size $750,000. Max LVR 80%."),
+        )
+        self.assertEqual(
+            typo["tiers"],
+            [
+                {"amount": 2000, "minLoan": 250000, "maxLoan": 499999, "maxLvr": 80},
+                {"amount": 4000, "minLoan": 750000, "maxLvr": 80},
+            ],
+        )
+
+
 class BuildTest(unittest.TestCase):
     def test_build_keeps_cashback_for_products_with_rates(self):
         raw = [{"brand": "Zed Bank", "error": None, "products": [product(features=[cashback("2000", "Refinance offer")])]}]
         data = build(raw, "2026-12-15T00:00:00+00:00")
         self.assertEqual(
             data["cashback"],
-            {"Zed Bank|p1": {"min": 2000.0, "max": 2000.0, "info": ["Refinance offer"], "open": {"min": 2000.0, "max": 2000.0}}},
+            {
+                "Zed Bank|p1": {
+                    "min": 2000.0,
+                    "max": 2000.0,
+                    "info": ["Refinance offer"],
+                    "open": {"min": 2000.0, "max": 2000.0},
+                    "tiers": [{"amount": 2000.0}],
+                }
+            },
         )
 
     def test_build_lists_products_with_offset(self):

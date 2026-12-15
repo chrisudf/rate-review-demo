@@ -168,15 +168,21 @@ costs to move:
   leaving a packaged loan for a no-fee one counts in the move's favour.
 
 - **Cashback offers** are listed under the lender's fees (hover for the bank's conditions) and
-  are left out of the sums unless "Cashback offers" is set to count them. Counted, the low
-  end of the offer comes off the cost of moving. Two ways to count:
+  are left out of the sums unless "Cashback offers" is set to count them. Counted, the amount
+  for this loan comes off the cost of moving: the largest tier the loan fits by size and LVR
+  ("$2,000 for loans from $400,000 to $699,999", "$2,500 for loans ≥$500,000 with LVR of
+  less than or equal to 80%"), and nothing when it fits none. An offer whose wording names
+  no tier counts at the low end of its published range. Two ways to count:
   - *loan lodged by a broker*: offers whose conditions say "applied for directly", "online
     application", "in branch" or that brokers are excluded are left out, and marked "direct
     only" in the table;
   - *client applies direct*: every offer counts.
 
   An offer that says nothing about the channel is treated as open to a broker, which is not
-  the same as the bank confirming it. Loan size tiers and "refinance only" are not checked.
+  the same as the bank confirming it. Offers for first-home buyers or for purchases only are
+  left out, because every move priced here is a refinance; refinance-only offers therefore
+  always apply. Where a bank publishes two amounts for the same loan sizes, the lower counts.
+  An offer's closing date is not read.
 
 A reprice at the current lender has no switching cost and earns no cashback. The book scan still flags on the rate
 gap alone; a candidate whose first year is negative after fees gets a note saying so.
@@ -213,7 +219,7 @@ node --test tests/compare.test.mjs
   remain, so check eligibility, fees and package costs before acting.
 - Fees are picked by name, like the exclusions, and are an estimate: package fees are counted
   even where the package is optional, and valuation and LMI are not counted. Cashbacks are
-  checked for the application channel only, and a cashback the lender takes back if the loan leaves early
+  checked for channel, loan size and LVR from the bank's wording, and a cashback the lender takes back if the loan leaves early
   is not modelled. A data file built before fees were collected shows switching costs only.
 - Break costs are a rule-of-thumb estimate from published fixed rates, not a lender's quote.
   Revert rates are read out of comparison rates, not taken from the client's contract.

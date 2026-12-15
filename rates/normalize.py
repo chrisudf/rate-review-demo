@@ -333,31 +333,113 @@ def cashback_direct_only(text: str) -> bool:
     return bool(_DIRECT_ONLY.search(text or ""))
 
 
+_REFINANCE = re.compile(r"refinanc|\bswitch(?:ing)? to\b|\bfrom another (?:lender|bank|financial institution)\b", re.IGNORECASE)
+_PURCHASE = re.compile(r"\bpurchas|\bbuy(?:ing|ers?)?\b", re.IGNORECASE)
+
+
+def cashback_purpose(text: str) -> str | None:
+    """Who an offer's conditions limit it to: "refinance", "purchase", or None for both or unsaid."""
+    refinance, purchase = bool(_REFINANCE.search(text or "")), bool(_PURCHASE.search(text or ""))
+    if refinance == purchase:
+        return None
+    return "refinance" if refinance else "purchase"
+
+
+# "$2,000 cashback"; "up to $2,500 cashback" is a headline, not a tier.
+_TIER_AMOUNT = re.compile(r"(up to\s+)?\$\s?(\d[\d,]*)(?:\.\d+)?\s+cashback", re.IGNORECASE)
+_LOAN = r"\$\s?(\d[\d,]{5,})"  # a loan size, not a cashback: "$250,000"
+_LOAN_RANGE = re.compile(r"(?:from|between)\s+" + _LOAN + r"\s*(?:to|and|-|–)\s*" + _LOAN, re.IGNORECASE)
+_LOAN_MIN = re.compile(
+    r"(?:≥|>=|at least|greater than(?: or equal to)?|more than|over|above"
+    r"|min(?:imum)?\.? loan (?:size|amount)(?: of| is)?:?)\s*" + _LOAN
+    + r"|" + _LOAN + r"\s*(?:or more|or above|or greater|and above|and over|\+)",
+    re.IGNORECASE,
+)
+_LOAN_MAX = re.compile(
+    r"(?:≤|<=|up to|less than(?: or equal to)?|under|below|max(?:imum)?\.? loan (?:size|amount)(?: of| is)?:?)\s*" + _LOAN,
+    re.IGNORECASE,
+)
+_LVR_MAX = re.compile(
+    r"(?:max(?:imum)?\.?\s*LVR(?:\s*of)?"
+    r"|LVR\)?\s*(?:of\s*)?(?:less than or equal to|equal to or less than|up to|no more than|≤|<=))"
+    r"\s*(\d{2,3})(?:\.\d+)?\s*%",
+    re.IGNORECASE,
+)
+
+
+def _dollars(text: str) -> float:
+    return float(text.replace(",", ""))
+
+
+def _tier_conditions(clause: str) -> dict:
+    """Loan size and LVR limits written in one tier's wording."""
+    out = {}
+    if hit := _LOAN_RANGE.search(clause):
+        out["minLoan"], out["maxLoan"] = _dollars(hit.group(1)), _dollars(hit.group(2))
+    else:
+        if hit := _LOAN_MIN.search(clause):
+            out["minLoan"] = _dollars(hit.group(1) or hit.group(2))
+        if hit := _LOAN_MAX.search(clause):
+            out["maxLoan"] = _dollars(hit.group(1))
+    if hit := _LVR_MAX.search(clause):
+        out["maxLvr"] = float(hit.group(1))
+    return out
+
+
+def cashback_tiers(text: str, values: list[float]) -> list[dict]:
+    """The tiers of one offer: [{"amount", "minLoan"?, "maxLoan"?, "maxLvr"?}, ...].
+
+    A tier is each "$X cashback" in the wording, with the loan sizes and LVR written between it
+    and the next one: "$2,000 cashback for loans ≥$250,000 with LVR of less than or equal to
+    80%, or $2,500 cashback for loans ≥$500,000 ...". An offer that names no amount that way
+    is one tier at the low end of its published value, with whatever limits the text states.
+    """
+    hits = [h for h in _TIER_AMOUNT.finditer(text) if not h.group(1) and 100 <= _dollars(h.group(2)) <= 20000]
+    if not hits:
+        return [{"amount": min(values), **_tier_conditions(text)}]
+    ends = [h.start() for h in hits[1:]] + [len(text)]
+    return [{"amount": _dollars(h.group(2)), **_tier_conditions(text[h.start() : end])} for h, end in zip(hits, ends)]
+
+
 def product_cashback(product: dict) -> dict | None:
     """Cashback offers a refinancing borrower might get, or None.
 
-    {"min": dollars, "max": dollars, "info": [the bank's conditions, ...], "open": {...} | None}.
+    {"min": dollars, "max": dollars, "info": [the bank's conditions, ...], "open": {...} | None,
+     "tiers": [{"amount", "minLoan"?, "maxLoan"?, "maxLvr"?, "direct"?}, ...]}.
     Banks publish one CASHBACK_OFFER feature per tier ("$2,000 for loans from $400,000",
-    "$3,000 for $700,000 or more") or a range in one ("2,500-3,000"); the conditions are free
-    text, so the range is kept rather than a tier picked. Offers for first-home buyers are
-    left out. "open" is the same range over the offers whose conditions do not limit them to
+    "$3,000 for $700,000 or more"), several tiers in one, or a range ("2,500-3,000"); "min" and
+    "max" span them all and "tiers" says which loan gets what (see cashback_tiers). Offers for
+    first-home buyers or for purchases only are left out: every move this tool prices is a
+    refinance. "open" is the same range over the offers whose conditions do not limit them to
     direct or online applications, the ones a broker-lodged loan might get; None when every
-    offer is direct only. An offer that says nothing about the channel counts as open.
+    offer is direct only. An offer that says nothing about the channel counts as open, and
+    its tiers carry no "direct".
     """
-    amounts, open_amounts, info = [], [], []
+    amounts, open_amounts, info, tiers = [], [], [], {}
     for feature in product.get("features") or []:
         if (feature.get("featureType") or "").upper() != "CASHBACK_OFFER":
             continue
         text = re.sub(r"\s+", " ", feature.get("additionalInfo") or "").strip()
-        if re.search(r"first[- ]home", text, re.IGNORECASE):
+        if re.search(r"first[- ]home", text, re.IGNORECASE) or cashback_purpose(text) == "purchase":
             continue
         values = [float(v.replace(",", "")) for v in _MONEY.findall(feature.get("additionalValue") or "")]
         values = [v for v in values if 100 <= v <= 20000]  # dollars, not a percentage or a typo
         if not values:
             continue
+        direct = cashback_direct_only(text)
+        offer_tiers = cashback_tiers(text, values)
+        values += [tier["amount"] for tier in offer_tiers]
         amounts += values
-        if not cashback_direct_only(text):
+        if not direct:
             open_amounts += values
+        for tier in offer_tiers:
+            if direct:
+                tier["direct"] = True
+            # Two amounts published for the same loans (seen: $2,000 and $3,000 both "from
+            # $250,000 to $499,999"): one is a typo, so count the lower.
+            limits = tuple(tier.get(k) for k in ("minLoan", "maxLoan", "maxLvr", "direct"))
+            if limits not in tiers or tier["amount"] < tiers[limits]["amount"]:
+                tiers[limits] = tier
         if text and text[:240] not in info:
             info.append(text[:240])
     if not amounts:
@@ -367,6 +449,7 @@ def product_cashback(product: dict) -> dict | None:
         "max": max(amounts),
         "info": info[:3],
         "open": {"min": min(open_amounts), "max": max(open_amounts)} if open_amounts else None,
+        "tiers": sorted(tiers.values(), key=lambda tier: (tier["amount"], tier.get("minLoan") or 0)),
     }
 
 

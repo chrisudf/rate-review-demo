@@ -193,15 +193,28 @@ export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
  * because a repricing ask needs no accreditation.
  */
 /**
- * Dollars of a product's cashback offer to count: the low end, because which tier a loan
- * lands in is written in free text. `channel` is how the loan would be lodged:
+ * Dollars of a product's cashback offer to count. `channel` is how the loan would be lodged:
  *  "direct": the borrower applies to the bank, so every offer is open to them;
- *  "broker": only offers whose conditions do not limit them to direct or online
- *            applications (`offer.open`). Data built before channels were read has no
- *            `open`, and is counted as it was then.
+ *  "broker": only offers whose conditions do not limit them to direct or online applications.
+ * With a `loan` ({balance, lvr}) and the offer's `tiers`, the answer is the largest tier the
+ * loan fits by size and LVR, and nothing when it fits none. An unknown LVR passes every LVR
+ * limit. Without tiers (data built before they were read) or without a loan, it is the low
+ * end of the offer, because which tier applies cannot be told.
  */
-export function cashbackAmount(offer, channel = "direct") {
+export function cashbackAmount(offer, channel = "direct", loan = null) {
   if (!offer) return 0;
+  if (offer.tiers && loan && loan.balance > 0) {
+    const lvrKnown = loan.lvr != null && !Number.isNaN(loan.lvr);
+    let best = 0;
+    for (const tier of offer.tiers) {
+      if (channel === "broker" && tier.direct) continue;
+      if (tier.minLoan != null && loan.balance < tier.minLoan) continue;
+      if (tier.maxLoan != null && loan.balance > tier.maxLoan) continue;
+      if (tier.maxLvr != null && lvrKnown && loan.lvr > tier.maxLvr) continue;
+      best = Math.max(best, tier.amount);
+    }
+    return best;
+  }
   if (channel === "broker" && "open" in offer) return offer.open?.min ?? 0;
   return offer.min;
 }
@@ -219,7 +232,7 @@ export function checkLoan(
       switchCost,
       currentAnnualFee: loan.annualFee || 0,
       sameLender: row.brand === loan.lender,
-      cashback: cashbackAmount(cashback?.[feeKey(row)], cashbackChannel),
+      cashback: cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan),
       breakCost,
     });
     return { row, ...gross, net };

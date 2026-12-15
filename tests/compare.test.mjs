@@ -852,3 +852,44 @@ test("checkFixedLoan prices leaving a fixed loan today", () => {
   assert.equal(overFixedTerm(offer, 30).net.firstYear, 900);
   assert.equal(overFixedTerm(offer, 30).termNet, 2700);
 });
+
+test("a cashback is the largest tier the loan fits", () => {
+  const offer = {
+    min: 2000, max: 3000, info: [], open: { min: 2000, max: 2500 },
+    tiers: [
+      { amount: 2000, minLoan: 250000, maxLvr: 80 },
+      { amount: 2500, minLoan: 500000, maxLvr: 80 },
+      { amount: 3000, minLoan: 500000, maxLoan: 999999, direct: true },
+    ],
+  };
+  const loan = (balance, lvr = 70) => ({ balance, lvr });
+  assert.equal(cashbackAmount(offer, "direct", loan(200000)), 0); // too small for any tier
+  assert.equal(cashbackAmount(offer, "direct", loan(300000)), 2000);
+  assert.equal(cashbackAmount(offer, "direct", loan(600000)), 3000);
+  assert.equal(cashbackAmount(offer, "broker", loan(600000)), 2500); // the direct-only tier is out
+  assert.equal(cashbackAmount(offer, "direct", loan(1200000)), 2500); // past the direct tier's ceiling
+  assert.equal(cashbackAmount(offer, "broker", loan(600000, 85)), 0); // over the LVR limit
+  assert.equal(cashbackAmount(offer, "direct", loan(600000, 85)), 3000); // that tier states no LVR
+  assert.equal(cashbackAmount(offer, "broker", loan(600000, null)), 2500); // unknown LVR passes
+  assert.equal(cashbackAmount(offer, "broker", loan(600000, NaN)), 2500);
+  // No loan to place, or data from before tiers were read: the low end, as before.
+  assert.equal(cashbackAmount(offer, "broker"), 2000);
+  assert.equal(cashbackAmount({ min: 2000, max: 3000, info: [], open: null }, "direct", loan(600000)), 2000);
+
+  const rows = [row({ brand: "Other", productId: "o", rate: 6.2 })];
+  const cashback = { [feeKey(rows[0])]: offer };
+  const check = (balance, cashbackChannel) =>
+    checkLoan(rows, { ...profile, rate: 7.0, years: 25, lender: "Westpac", balance }, { cashback, cashbackChannel }).best.net.cashback;
+  assert.equal(check(300000, "broker"), 2000);
+  assert.equal(check(600000, "broker"), 2500);
+  assert.equal(check(600000, "direct"), 3000);
+  assert.equal(check(200000, "direct"), 0);
+  const base = { lender: "", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const scan = scanBook(
+    [{ ...base, client: "small", balance: "200000" }, { ...base, client: "large", balance: "600000" }],
+    rows,
+    ["Other"],
+    { cashback, cashbackChannel: "broker" },
+  );
+  assert.deepEqual(Object.fromEntries(scan.map((r) => [r.loan.client, r.target.net.cashback])), { small: 0, large: 2500 });
+});

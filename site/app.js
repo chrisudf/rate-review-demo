@@ -67,7 +67,27 @@ const cashbackRange = (offer) =>
   offer.min === offer.max ? money.format(offer.min) : `${money.format(offer.min)}–${money.format(offer.max)}`;
 
 /** A product's published set-up and yearly fees; the tooltip names the fees that were counted. */
-function feesCell(row) {
+/** What a product's cashback offer means for this loan, in a few words. */
+function cashbackText(offer, loan) {
+  if (!offer.tiers) {
+    // Data from before tiers were read: the range, and who can have it.
+    const upTo = offer.open && offer.open.max < offer.max ? ` (${money.format(offer.max)} direct)` : "";
+    return directOnly(offer) ? `cashback ${cashbackRange(offer)}, direct only` : `cashback ${cashbackRange(offer.open ?? offer)}${upTo}`;
+  }
+  const direct = cashbackAmount(offer, "direct", loan);
+  const broker = cashbackAmount(offer, "broker", loan);
+  if (!direct) {
+    // Between two published tiers (seen: tiers to $499,999 and from $750,000) is not a refusal.
+    const floors = offer.tiers.filter((t) => t.minLoan != null).map((t) => t.minLoan);
+    const lvrFits = offer.tiers.some((t) => t.maxLvr == null || !(loan.lvr > t.maxLvr));
+    const between = lvrFits && floors.length > 1 && loan.balance >= Math.min(...floors) && loan.balance < Math.max(...floors);
+    return `cashback ${cashbackRange(offer)}: ${between ? "no tier published for this loan size" : "this loan does not qualify"}`;
+  }
+  if (!broker) return `cashback ${money.format(direct)}, direct only`;
+  return broker === direct ? `cashback ${money.format(direct)}` : `cashback ${money.format(broker)} (${money.format(direct)} direct)`;
+}
+
+function feesCell(row, loan) {
   // A data file from before fees were collected has no fee map at all; the footer says so.
   if (!DATA.fees) return el("td", { class: "num" }, "—");
   const fees = DATA.fees[feeKey(row)];
@@ -79,9 +99,7 @@ function feesCell(row) {
   const offer = DATA.cashback?.[feeKey(row)];
   if (offer) {
     // The bank's own conditions: loan size, refinance only, direct applications only.
-    const upTo = offer.open && offer.open.max < offer.max ? ` (${money.format(offer.max)} direct)` : "";
-    const text = directOnly(offer) ? `cashback ${cashbackRange(offer)}, direct only` : `cashback ${cashbackRange(offer.open ?? offer)}${upTo}`;
-    cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || "See the lender's terms." }, text));
+    cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || "See the lender's terms." }, cashbackText(offer, loan)));
   }
   return cell;
 }
@@ -248,7 +266,7 @@ function renderCheck() {
       el("td", { class: "num" }, pct(o.row.comparisonRate)),
       el("td", { class: "num" }, money.format(now - o.monthly)),
       el("td", { class: `num ${o.monthly > 0 ? "save" : ""}` }, o.monthly > 0 ? money.format(o.monthly) : "—"),
-      feesCell(o.row),
+      feesCell(o.row, loan),
       el("td", { class: `num ${o.net.firstYear > 0 ? "save" : ""}` }, money.format(o.net.firstYear)),
       el("td", { class: "num" }, breakEven(o.net, o.row.brand === loan.lender)),
     );
@@ -614,9 +632,10 @@ function netCells(r, target) {
   const months =
     staying && net.upfront === 0 ? "" : net.breakEvenMonths === Infinity ? "never" : Math.ceil(net.breakEvenMonths);
   // The offer as the chosen channel sees it; with cashbacks not counted, as a broker would.
-  const back = cashbackAmount(offer, cashbackMode() || "broker");
+  const back = cashbackAmount(offer, cashbackMode() || "broker", r.loan);
+  const directBack = offer && !back && cashbackAmount(offer, "direct", r.loan) > 0;
   return [
-    fees ? fees.upfront : "", fees ? fees.annual : "", back || "", offer && directOnly(offer) ? "yes" : "",
+    fees ? fees.upfront : "", fees ? fees.annual : "", back || "", directBack ? "yes" : "",
     Math.round(net.firstYear), months,
   ];
 }
