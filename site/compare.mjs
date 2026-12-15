@@ -384,6 +384,82 @@ export function estimateBreakCost(rows, loan, monthsLeft) {
   return { cost, rate: ref.row.rate, fixedMonths: ref.row.fixedMonths };
 }
 
+// The schedule every Australian comparison rate is worked out on.
+const COMPARISON_LOAN = 150000;
+const COMPARISON_MONTHS = 300;
+/** What $1 a month for `n` months is worth today at a monthly rate of `i`. */
+const annuity = (i, n) => (i === 0 ? n : (1 - Math.pow(1 + i, -n)) / i);
+
+/** The value in [lo, hi] where the rising function `f` reaches `goal`, or null if it never does. */
+function solve(f, goal, lo, hi) {
+  if (f(lo) > goal || f(hi) < goal) return null;
+  for (let step = 0; step < 50; step++) {
+    const mid = (lo + hi) / 2;
+    if (f(mid) < goal) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/**
+ * The comparison rate (%) of a loan fixed at `fixedRate` for `fixedMonths` that then rolls to
+ * `revertRate`: $150,000 over 25 years with the lender's set-up and yearly fees, as one rate.
+ */
+export function comparisonRate(fixedRate, revertRate, fixedMonths, { upfront = 0, annual = 0 } = {}) {
+  const [r1, r2] = [fixedRate / 1200, revertRate / 1200];
+  const months = Math.min(fixedMonths, COMPARISON_MONTHS - 1);
+  const rest = COMPARISON_MONTHS - months;
+  const fixedPayment = COMPARISON_LOAN / annuity(r1, COMPARISON_MONTHS);
+  const balance = fixedPayment * annuity(r1, rest); // what the payments still to come are worth
+  const laterPayment = balance / annuity(r2, rest);
+  const fee = annual / 12;
+  // Falls as the rate rises, so solve on its negative.
+  const worth = (i) => (fixedPayment + fee) * annuity(i, months) + (laterPayment + fee) * annuity(i, rest) * Math.pow(1 + i, -months);
+  const monthly = solve((i) => -worth(i), -(COMPARISON_LOAN - upfront), 0, 0.03);
+  return monthly == null ? null : monthly * 1200;
+}
+
+const impliedCache = new WeakMap();
+
+/**
+ * The rate a fixed-rate row rolls to when its term ends, read back out of its comparison
+ * rate: the one revert rate that makes the fixed rate, the term and the fees add up to the
+ * comparison rate the lender publishes. `fees` is that product's entry in the data's fee map.
+ * Null when the row has no comparison rate or nothing sensible comes out.
+ */
+export function impliedRevertRate(row, fees = null) {
+  if (row.type !== "FIXED" || !row.fixedMonths || !row.comparisonRate) return null;
+  const cached = impliedCache.get(row);
+  if (cached && cached.fees === fees) return cached.rate;
+  const costs = { upfront: fees?.upfront ?? 0, annual: fees?.annual ?? 0 };
+  const found = solve((revert) => comparisonRate(row.rate, revert, row.fixedMonths, costs) ?? Infinity, row.comparisonRate, 1, 20);
+  const rate = found == null ? null : Math.round(found * 100) / 100;
+  impliedCache.set(row, { fees, rate });
+  return rate;
+}
+
+/**
+ * The rate a loan is likely to roll to at the end of its fixed term if nothing is done:
+ * {low, high, count} over the lender's fixed products for this kind of loan, or null.
+ * Lenders rarely publish the revert rate, but it is inside every fixed product's comparison
+ * rate (see impliedRevertRate). Products differ (a package, a basic loan), hence the range.
+ */
+export function estimateRevertRate(rows, loan, fees = null) {
+  if (!loan.lender) return null;
+  const profile = { ...loan, type: "FIXED", offset: false };
+  const found = [];
+  for (const row of rows) {
+    if (row.brand !== loan.lender || row.type !== "FIXED") continue;
+    profile.fixedMonths = row.fixedMonths;
+    if (!matches(row, profile)) continue;
+    const rate = impliedRevertRate(row, fees?.[feeKey(row)] ?? null);
+    // Outside this the comparison rate or the fees were published wrongly.
+    if (rate != null && rate >= 3 && rate <= 15) found.push(rate);
+  }
+  if (!found.length) return null;
+  return { low: Math.min(...found), high: Math.max(...found), count: found.length };
+}
+
 const termLabel = (months) => (months % 12 === 0 ? `${months / 12}-year` : `${months}-month`);
 
 const monthsAgo = (n) => (n < 1 ? "less than a month ago" : n === 1 ? "1 month ago" : `${n} months ago`);
@@ -567,8 +643,9 @@ export function toLoan(rec, brandNames) {
  * A client with `fixed_until` still ahead is on a fixed rate and is not compared, because leaving
  * early has break costs:
  *  - "expiring": the term ends within `fixedWindowDays`. The target is the variable rate to ask
- *                for at rollover (their lender's best, else the best on offer); no saving is
- *                stated, since the rate the loan would revert to is not known.
+ *                for at rollover (their lender's best, else the best on offer). The saving is
+ *                against `revert.low`, the rate the loan is estimated to roll to (see
+ *                estimateRevertRate); with no estimate, `revert` is null and no saving is stated.
  *  - "fixed":    the term ends later.
  *  - "break":    the term ends later, but a variable rate at least `threshold` lower would
  *                leave `minBreakGain` dollars or more by the end of the term, after the
@@ -662,17 +739,33 @@ export function scanBook(
       };
     }
     if (daysLeft != null && daysLeft >= 0) {
-      const target = atLender ?? best;
+      // What matters at rollover is the rate the loan lands on, not the fixed rate it leaves.
+      const revert = estimateRevertRate(rows, loan, fees);
+      const rolled = revert
+        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback })
+        : { best, atLender };
+      const target = rolled.atLender ?? rolled.best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
-      if (atLender && best && best.row.rate < atLender.row.rate) {
-        notes.push(`lowest ${panel ? "on the panel" : "elsewhere"}: ${best.row.rate.toFixed(2)}% at ${displayName(best.row.brand)}`);
+      if (revert) {
+        const range = revert.low === revert.high ? `${revert.low.toFixed(2)}%` : `${revert.low.toFixed(2)}–${revert.high.toFixed(2)}%`;
+        notes.push(`est. to roll to ${range} (from ${displayName(loan.lender)}'s comparison rates)`);
+      }
+      if (rolled.atLender && rolled.best && rolled.best.row.rate < rolled.atLender.row.rate) {
+        notes.push(
+          `lowest ${panel ? "on the panel" : "elsewhere"}: ${rolled.best.row.rate.toFixed(2)}% at ${displayName(rolled.best.row.brand)}`,
+        );
       }
       if (!target) notes.push(noMatch);
       if (unknownLender) notes.push(unknownLender);
       // Rolling over with the same lender is safe; the only target being another lender is not.
-      const clawback = inClawback && !atLender && Boolean(best);
+      const clawback = inClawback && !rolled.atLender && Boolean(rolled.best);
       if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);
-      return { loan, best, atLender, status: "expiring", target, annual: 0, daysLeft, clawback, note: notes.join("; ") };
+      // A saving only against an estimated revert rate, and only if the target beats it.
+      const annual = revert && target && target.gap > 0 ? target.annual : 0;
+      return {
+        loan, best: rolled.best, atLender: rolled.atLender, status: "expiring", target, annual, daysLeft, clawback,
+        revert, note: notes.join("; "),
+      };
     }
     if (!best && !atLender) return { loan, status: "none", note: noMatch, annual: 0 };
     let status = "ok";

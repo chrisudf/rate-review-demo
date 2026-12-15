@@ -415,6 +415,9 @@ const STATUS = {
 const HAS_TARGET = new Set(["reprice", "refinance", "break", "expiring"]);
 const HAS_SAVING = new Set(["reprice", "refinance", "break"]);
 
+// A fixed rate that is ending has a saving only when the rate it would roll to is estimated.
+const hasSaving = (r) => HAS_SAVING.has(r.status) || (r.status === "expiring" && r.revert != null && r.annual > 0);
+
 function actionLabel(r) {
   if (r.status !== "expiring") return STATUS[r.status][0];
   return r.daysLeft === 0 ? "Fixed rate ends today" : `Fixed rate ends in ${r.daysLeft} day${r.daysLeft === 1 ? "" : "s"}`;
@@ -438,7 +441,7 @@ function renderBook(records) {
   for (const r of lastScan) {
     const cls = STATUS[r.status][1];
     const target = HAS_TARGET.has(r.status) ? r.target : null;
-    const priced = HAS_SAVING.has(r.status) ? target : null;
+    const priced = hasSaving(r) ? target : null;
     body.append(
       el(
         "tr",
@@ -459,7 +462,7 @@ function renderBook(records) {
         el("td", { class: "num" }, target ? pct(target.row.rate) : ""),
         el("td", { class: "num save" }, r.annual > 0 ? money.format(r.annual) : ""),
         el("td", { class: "num" }, priced ? money.format(priced.net.firstYear) : ""),
-        el("td", { class: "num" }, priced ? breakEven(priced.net, r.status === "reprice") : ""),
+        el("td", { class: "num" }, priced ? breakEven(priced.net, priced.row.brand === r.loan.lender) : ""),
       ),
     );
   }
@@ -492,7 +495,10 @@ function renderBook(records) {
           "p",
           {},
           `${expiring} fixed rate${expiring === 1 ? " ends" : "s end"} within ${fixedWindowDays} days: ` +
-            "the target is the variable rate to ask for at rollover.",
+            "the target is the variable rate to ask for at rollover." +
+            (lastScan.some((r) => r.status === "expiring" && r.revert)
+              ? " The saving is against the rate the loan is estimated to roll to, read from the lender's comparison rates."
+              : ""),
         )
       : "",
     breaks
@@ -528,16 +534,18 @@ function csvCell(v) {
 function netCells(r, target) {
   if (!target) return ["", "", "", "", ""];
   const fees = DATA.fees?.[feeKey(target.row)];
-  const offer = r.status === "reprice" ? null : DATA.cashback?.[feeKey(target.row)];
+  const staying = target.row.brand === r.loan.lender;
+  const offer = staying ? null : DATA.cashback?.[feeKey(target.row)];
   const net = target.net;
-  const months = r.status === "reprice" ? "" : net.breakEvenMonths === Infinity ? "never" : Math.ceil(net.breakEvenMonths);
+  const months =
+    staying && net.upfront === 0 ? "" : net.breakEvenMonths === Infinity ? "never" : Math.ceil(net.breakEvenMonths);
   return [fees ? fees.upfront : "", fees ? fees.annual : "", offer ? offer.min : "", Math.round(net.firstYear), months];
 }
 
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "net_first_year", "break_even_months", "fixed_until", "est_break_cost", "clawback_window", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "est_break_cost", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {
@@ -553,8 +561,9 @@ function downloadResults() {
         t ? t.row.product : "",
         t ? t.row.rate : "",
         r.annual ? Math.round(r.annual) : "",
-        ...netCells(r, HAS_SAVING.has(r.status) ? t : null),
+        ...netCells(r, hasSaving(r) ? t : null),
         r.loan.fixedUntil != null ? isoDay(r.loan.fixedUntil) : "",
+        r.revert ? r.revert.low : "",
         r.breakCost != null ? Math.round(r.breakCost) : "",
         r.clawback ? "yes" : "",
         r.note ?? "",

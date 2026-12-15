@@ -4,9 +4,12 @@ import {
   applyColumns,
   bestOffers,
   checkLoan,
+  comparisonRate,
   dayOf,
   estimateBreakCost,
+  estimateRevertRate,
   feeKey,
+  impliedRevertRate,
   isoDay,
   lenderDeals,
   mapColumns,
@@ -699,4 +702,86 @@ test("purpose, repayment, LVR and dates are read the way exports write them", ()
   assert.equal(parseDate("2027-03-31T00:00:00.000Z"), day);
   assert.equal(parseDate("31/03/2027 12:00 AM"), day);
   assert.equal(parseDate("31 Foo 2027"), null);
+});
+
+test("comparisonRate folds the fixed rate, the revert rate and the fees into one rate", () => {
+  assert.ok(Math.abs(comparisonRate(6.5, 6.5, 24) - 6.5) < 1e-6); // nothing changes, nothing to add
+  const rolling = comparisonRate(6.34, 6.6, 24);
+  assert.ok(rolling > 6.34 && rolling < 6.6);
+  assert.ok(comparisonRate(6.34, 6.6, 60) < rolling); // longer on the lower rate
+  assert.ok(comparisonRate(6.34, 6.6, 24, { upfront: 600 }) > rolling);
+  assert.ok(comparisonRate(6.34, 6.6, 24, { annual: 395 }) > rolling + 0.2);
+});
+
+test("impliedRevertRate reads the revert rate back out of a comparison rate", () => {
+  const fixed = (o) => row({ type: "FIXED", fixedMonths: 24, rate: 6.34, ...o });
+  // Round trip, with and without fees.
+  for (const fees of [null, { upfront: 600, annual: 0 }, { upfront: 0, annual: 395 }]) {
+    const comparison = comparisonRate(6.34, 7.1, 24, fees ?? {});
+    assert.equal(impliedRevertRate(fixed({ comparisonRate: comparison }), fees), 7.1);
+  }
+  // A lender that publishes its revert rate (6.60%) beside a 6.34% two-year rate, a 6.60%
+  // comparison rate and a $600 set-up fee: the fees matter.
+  const published = fixed({ comparisonRate: 6.6 });
+  assert.ok(Math.abs(impliedRevertRate(published, { upfront: 600, annual: 0 }) - 6.6) <= 0.02);
+  assert.ok(impliedRevertRate(published, null) > 6.62);
+  assert.equal(impliedRevertRate(fixed({ comparisonRate: null })), null);
+  assert.equal(impliedRevertRate(row({ rate: 6.5, comparisonRate: 6.6 })), null); // a variable rate
+  assert.equal(impliedRevertRate(fixed({ comparisonRate: 1 })), null); // no revert rate gets there
+});
+
+test("estimateRevertRate gives the range over the lender's fixed products for the loan", () => {
+  const fixed = (brand, productId, fixedMonths, rate, revert, extra = {}) =>
+    row({ brand, productId, type: "FIXED", fixedMonths, rate, comparisonRate: comparisonRate(rate, revert, fixedMonths), ...extra });
+  const rows = [
+    fixed("Westpac", "basic", 12, 6.7, 8.5),
+    fixed("Westpac", "basic", 36, 6.9, 8.5),
+    fixed("Westpac", "package", 24, 6.6, 7.4),
+    fixed("Westpac", "inv", 24, 6.9, 9.0, { purpose: "INV" }),
+    fixed("Westpac", "broken", 24, 6.6, 18), // a comparison rate nobody would publish
+    fixed("Other", "o", 24, 6.5, 6.9),
+    row({ brand: "Westpac", rate: 6.4, comparisonRate: 6.45 }),
+  ];
+  const loan = { ...profile, lender: "Westpac", rate: 6.1, balance: 500000 };
+  assert.deepEqual(estimateRevertRate(rows, loan), { low: 7.4, high: 8.5, count: 3 });
+  assert.deepEqual(estimateRevertRate(rows, { ...loan, purpose: "INV" }), { low: 9, high: 9, count: 1 });
+  assert.equal(estimateRevertRate(rows, { ...loan, lender: "Nobody" }), null);
+  assert.equal(estimateRevertRate(rows, { ...loan, lender: null }), null);
+  // Fees come from the data's fee map, by product.
+  const withFee = estimateRevertRate(rows, loan, { [feeKey(rows[2])]: { upfront: 0, annual: 395 } });
+  assert.ok(withFee.low < 7.4);
+  assert.equal(withFee.high, 8.5);
+});
+
+test("scanBook prices a fixed rate that is ending against the rate it would roll to", () => {
+  const today = new Date(2027, 0, 15);
+  const rows = [
+    row({ brand: "Westpac", productId: "v", rate: 6.5 }),
+    row({ brand: "Westpac", productId: "f", type: "FIXED", fixedMonths: 24, rate: 6.7, comparisonRate: comparisonRate(6.7, 8.2, 24) }),
+    row({ brand: "Cheap Bank", productId: "c", rate: 6.1 }),
+  ];
+  const brands = ["Westpac", "Cheap Bank"];
+  const base = { balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI", fixed_until: "2027-03-01" };
+  const out = scanBook(
+    [
+      { ...base, client: "rolls high", lender: "Westpac", rate: "5.9" },
+      { ...base, client: "no estimate", lender: "Cheap Bank", rate: "5.9" },
+    ],
+    rows,
+    brands,
+    { today, switchCost: 800 },
+  );
+  const by = Object.fromEntries(out.map((r) => [r.loan.client, r]));
+  const high = by["rolls high"];
+  assert.equal(high.status, "expiring");
+  assert.deepEqual(high.revert, { low: 8.2, high: 8.2, count: 1 });
+  assert.equal(high.target.row.productId, "v");
+  assert.ok(Math.abs(high.target.gap - 1.7) < 1e-9); // 8.20% it would roll to, 6.50% to ask for
+  assert.ok(high.annual > 6000);
+  assert.equal(high.target.net.upfront, 0); // staying with the lender
+  assert.match(high.note, /est\. to roll to 8\.20% \(from Westpac's comparison rates\); lowest elsewhere: 6\.10% at Cheap Bank/);
+  // No fixed products to read a revert rate from: a target, but no saving.
+  assert.equal(by["no estimate"].revert, null);
+  assert.equal(by["no estimate"].annual, 0);
+  assert.equal(by["no estimate"].target.row.brand, "Cheap Bank");
 });

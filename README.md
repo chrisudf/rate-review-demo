@@ -71,11 +71,25 @@ rate gap alone, because leaving early has break costs:
 
 - ending within the window (90 days by default): **Fixed rate ends in N days**, listed first,
   soonest first. The target is the variable rate to ask for at rollover: the lender's own best
-  published rate, with a cheaper lender named in the note. No saving is stated, because the
-  rate the loan would revert to is not published in a comparable way.
+  published rate, with a cheaper lender named in the note. The saving is against the rate
+  the loan is estimated to roll to (below); with no estimate, no saving is stated.
 - ending later: **Fixed**, with the date and an estimated break cost, or **Ask for a
   break-cost quote** when leaving early looks worth it (below).
 - already ended: scanned as a variable loan, with a note to check the rate is the current one.
+
+#### Revert rate estimate
+
+Few lenders publish the rate a loan rolls to when its fixed term ends, but every fixed
+product's comparison rate contains it: a comparison rate is the fixed rate for the term, then
+the revert rate for the rest of 25 years, plus fees, on $150,000. The scan solves for the one
+revert rate that makes those add up, using the fees it already collects, for each of the
+lender's fixed products that fit the loan. The note gives the range ("est. to roll to
+7.28–7.48%") and the saving is against the low end.
+
+On the lenders that do publish a revert rate the result is within a few hundredths of a
+percent where their figures are consistent. It is still an estimate: it depends on the fee
+list being read correctly, it is the rate for a new loan today and not the client's contract,
+and lenders with packages and basic products give a wide range.
 
 #### Break cost estimate
 
@@ -190,5 +204,5 @@ node --test tests/compare.test.mjs
   not checked for eligibility, and a cashback the lender takes back if the loan leaves early
   is not modelled. A data file built before fees were collected shows switching costs only.
 - Break costs are a rule-of-thumb estimate from published fixed rates, not a lender's quote.
-  Revert rates are not estimated.
+  Revert rates are read out of comparison rates, not taken from the client's contract.
 - Not credit assistance or advice.
