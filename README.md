@@ -118,8 +118,9 @@ Lenders do not publish reference rates in the data, so the tool cannot look one 
 are two tables, and your own wins for the same lender and kind of loan:
 
 - yours, entered on the page and saved in the browser (`localStorage`), shared with no one;
-- `site/data/reference-rates.json` in this repository, for everyone who opens the site. It
-  is kept by hand and ships empty. An entry looks like
+- the shared one in this repository, for everyone who opens the site. It is kept by hand, as
+  `site/data/reference-rates.json` or as `site/data/reference-rates.csv` (below), and ships
+  empty. A JSON entry looks like
 
       "lenders": {
         "Westpac": { "OO_PI": 8.77, "INV_IO": 9.60, "updated": "2026-12-15",
@@ -154,8 +155,17 @@ A CSV needs a lender column and at least one rate column; the rest are optional.
 are read loosely ("Lender" or "Bank"; "OO_PI" or "Owner occ. P&I"; "updated", "entered" or
 "date"), a rate may carry a "%", and a date may be day first as a spreadsheet writes it. A
 row with no date comes in undated, and is flagged until it is saved again. A lender on
-several lines is put together. The shared file in the repository stays JSON: to share a
-spreadsheet, import it and use "Export my rates".
+several lines is put together.
+
+The shared table can be kept as a CSV too: `site/data/reference-rates.csv`, with the same
+columns, ships with the header and no lender. It is the file to keep if the rates live in a
+spreadsheet: "Export as CSV" writes it, and it can be edited on GitHub or saved over from
+Excel. Lender names may be written as in a client book ("NAB"); a name that matches no
+lender in the data is shown in the table as "(not in the data)". Use one file or the other.
+If a lender is in both, the entry with the later date is used, and the CSV's when the dates
+are the same. The tests hold the CSV to the same standard as the JSON file: every lender
+needs a rate that is a percentage and a date, a source must be a web address, and a column
+they do not know is refused.
  A reference rate moves with every rate change, so each entry
 carries the day it was entered and the note repeats it ("reference rate listed
 2026-12-15"). An entry more than 60 days old, or with no date, is still used but flagged:

@@ -9,6 +9,9 @@ import {
   checkFixedLoan,
   checkLoan,
   cleanReferences,
+  sharedReferences,
+  referenceCsvProblems,
+  csvHeader,
   comparisonRate,
   contractRevert,
   dayOf,
@@ -1562,4 +1565,79 @@ test("the reference rate table can be exported as CSV and read back", () => {
   assert.equal(csvCell("=1+1"), "'=1+1");
   assert.equal(csvCell(8.77), "8.77");
   assert.equal(csvCell(null), "");
+});
+
+test("site/data/reference-rates.csv is a table the page can read", () => {
+  const text = readFileSync(new URL("../site/data/reference-rates.csv", import.meta.url), "utf8");
+  assert.deepEqual(referenceCsvProblems(text), []);
+  assert.deepEqual(csvHeader(text), ["lender", "oo_pi", "oo_io", "inv_pi", "inv_io", "updated", "source"]);
+});
+
+test("a hand-written reference rates CSV has its faults named", () => {
+  const head = "lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source";
+  assert.deepEqual(referenceCsvProblems(`${head}\n`), []);
+  assert.deepEqual(referenceCsvProblems(`${head}\nWestpac,8.77,,,9.6,2026-12-15,https://example.com/w\nNAB,8.5%,,,,15/12/2026,\n`), []);
+  // A spreadsheet's own headers are fine.
+  assert.deepEqual(referenceCsvProblems("Bank,Owner occ. P&I,Entered\nNAB,8.5,15 Dec 2026\n"), []);
+  assert.deepEqual(
+    referenceCsvProblems(
+      [
+        head,
+        "Westpac,0.0877,,,,2026-12-15,",
+        "NAB,,,,,2026-12-15,",
+        "ANZ,8.6,,,,,",
+        "ING,8.5,,,n/a,next week,example.com",
+        ",8.1,,,,2026-12-15,",
+      ].join("\n"),
+    ),
+    [
+      "Westpac: OO_PI is not a percentage such as 8.77",
+      "NAB: no rate",
+      'ANZ: no "updated" date',
+      "ING: INV_IO is not a percentage such as 8.77",
+      "ING: updated is not a date such as 2026-12-15",
+      "ING: source is not a web address",
+      "line 6: no lender",
+    ],
+  );
+  assert.deepEqual(referenceCsvProblems("lender,OO_PI,notes,\nNAB,8.5,x,\n"), ["unknown column notes", "unknown column (blank)"]);
+  assert.deepEqual(referenceCsvProblems("client,balance\nA,500000\n"), [
+    'no "lender" column',
+    "no rate column (OO_PI, OO_IO, INV_PI, INV_IO)",
+    "unknown column client",
+    "unknown column balance",
+  ]);
+  assert.deepEqual(referenceCsvProblems(""), ['no "lender" column', "no rate column (OO_PI, OO_IO, INV_PI, INV_IO)"]);
+  assert.deepEqual(csvHeader(""), []);
+  assert.deepEqual(csvHeader('"Years Left",LVR %\n1,2'), ["years_left", "lvr"]);
+});
+
+test("the shared table is put together from the JSON file and the CSV file", () => {
+  const json = { Westpac: { OO_PI: 8.77, updated: "2026-12-15" }, ANZ: { OO_PI: 8.6, updated: "2026-12-01" } };
+  const head = "lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source\n";
+  // Either file alone, or neither.
+  assert.deepEqual(sharedReferences(json, null, BRANDS), json);
+  assert.deepEqual(sharedReferences(json, head, BRANDS), json);
+  assert.deepEqual(sharedReferences(undefined, undefined, BRANDS), {});
+  assert.deepEqual(sharedReferences(null, "not a table", BRANDS), {});
+  assert.deepEqual(sharedReferences(null, `${head}NAB,8.5,,,,15/12/2026,https://example.com/nab\n`, BRANDS), {
+    "NATIONAL AUSTRALIA BANK": { OO_PI: 8.5, updated: "2026-12-15", source: "https://example.com/nab" },
+  });
+  // A name the data does not have is kept as typed, for the page to say so.
+  assert.deepEqual(Object.keys(sharedReferences(null, `${head}Some Credit Union,8.2,,,,2026-12-15,\n`, BRANDS)), ["Some Credit Union"]);
+
+  // A lender in both: the later date wins, and the CSV on a tie or with no dates.
+  const both = sharedReferences(json, `${head}Westpac,8.52,,,,2026-12-22,\nANZ,8.9,,,,2026-11-01,\nCommBank,8.8,,,,2026-12-15,\n`, BRANDS);
+  assert.deepEqual(both, {
+    Westpac: { OO_PI: 8.52, updated: "2026-12-22" },
+    ANZ: { OO_PI: 8.6, updated: "2026-12-01" },
+    CommBank: { OO_PI: 8.8, updated: "2026-12-15" },
+  });
+  assert.equal(sharedReferences(json, `${head}Westpac,8.52,,,,2026-12-15,\n`, BRANDS).Westpac.OO_PI, 8.52);
+  assert.equal(sharedReferences({ Westpac: { OO_PI: 8.77 } }, `${head}Westpac,8.52,,,,,\n`, BRANDS).Westpac.OO_PI, 8.52);
+  assert.equal(sharedReferences(json, `${head}Westpac,8.52,,,,,\n`, BRANDS).Westpac.OO_PI, 8.77); // dated beats undated
+
+  // It is used like the JSON file's table.
+  const loan = { lender: "Westpac", purpose: "OO", repayment: "PI" };
+  assert.deepEqual(referenceFor({}, loan, both), { rate: 8.52, updated: "2026-12-22", shared: true });
 });

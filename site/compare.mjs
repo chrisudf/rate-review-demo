@@ -380,8 +380,8 @@ const MIN_RATE_PCT = 1;
 // Gaps are differences of two-decimal rates; this absorbs float noise like 0.2499999999999991.
 const GAP_EPSILON = 1e-9;
 
-/** CSV text -> array of objects keyed by lower-case header. Handles quoted fields. */
-export function parseCsv(text) {
+/** CSV text -> the lines of the file, each an array of fields. Handles quoted fields. */
+function csvLines(text) {
   const records = [];
   let field = "";
   let record = [];
@@ -409,15 +409,27 @@ export function parseCsv(text) {
   }
   record.push(field);
   if (record.some((f) => f.trim() !== "")) records.push(record);
+  return records;
+}
+
+// "Years Left", "LVR %" -> "years_left", "lvr"
+const headerName = (h) =>
+  h
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+/** The column names of a CSV file, as parseCsv keys its records; a file with no line has none. */
+export function csvHeader(text) {
+  return (csvLines(text)[0] ?? []).map(headerName);
+}
+
+/** CSV text -> array of objects keyed by lower-case header. Handles quoted fields. */
+export function parseCsv(text) {
+  const records = csvLines(text);
   if (!records.length) return [];
-  // "Years Left", "LVR %" -> "years_left", "lvr"
-  const header = records[0].map((h) =>
-    h
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, ""),
-  );
+  const header = records[0].map(headerName);
   return records.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
@@ -721,6 +733,56 @@ function referencesFromCsv(text) {
     if (column.source && rec[column.source]) entry.source = rec[column.source];
   }
   return lenders;
+}
+
+/**
+ * What is wrong with a reference rates CSV kept by hand (site/data/reference-rates.csv), one
+ * line each; empty when it is fine. A file with the header and no lender is fine. Stricter
+ * than importReferences, which reads what it can: here every lender needs a rate and a date.
+ */
+export function referenceCsvProblems(text) {
+  const header = csvHeader(text);
+  const column = (field) => REFERENCE_COLUMNS[field].find((name) => header.includes(name));
+  const kinds = REFERENCE_KINDS.map(([kind]) => kind).filter((kind) => column(kind));
+  const problems = [];
+  if (!column("lender")) problems.push('no "lender" column');
+  if (!kinds.length) problems.push("no rate column (OO_PI, OO_IO, INV_PI, INV_IO)");
+  const known = new Set(Object.keys(REFERENCE_COLUMNS).map(column));
+  for (const name of header) if (!known.has(name)) problems.push(`unknown column ${name || "(blank)"}`);
+  if (problems.length) return problems;
+  parseCsv(text).forEach((rec, i) => {
+    const lender = rec[column("lender")] || `line ${i + 2}`;
+    if (!rec[column("lender")]) problems.push(`${lender}: no lender`);
+    for (const kind of kinds) {
+      const cell = rec[column(kind)];
+      if (cell && !referenceRate(num(cell))) problems.push(`${lender}: ${kind} is not a percentage such as 8.77`);
+    }
+    if (!kinds.some((kind) => rec[column(kind)])) problems.push(`${lender}: no rate`);
+    const day = column("updated") ? rec[column("updated")] : "";
+    if (!day) problems.push(`${lender}: no "updated" date`);
+    else if (parseDate(day) == null) problems.push(`${lender}: updated is not a date such as 2026-12-15`);
+    const source = column("source") ? rec[column("source")] : "";
+    if (source && !/^https?:\/\//.test(source)) problems.push(`${lender}: source is not a web address`);
+  });
+  return problems;
+}
+
+/**
+ * The table that comes with the site, from its two files: `lenders` out of
+ * site/data/reference-rates.json and the text of site/data/reference-rates.csv (either may
+ * be missing). In the CSV a lender may be named as in a client book ("NAB"); a name that
+ * matches no lender in `brandNames` is kept as typed. A lender in both files takes the
+ * entry with the later `updated` day, the CSV's when they are the same or neither has one.
+ */
+export function sharedReferences(lenders, csvText, brandNames) {
+  const out = cleanReferences(lenders);
+  const typed = cleanReferences(typeof csvText === "string" ? referencesFromCsv(csvText) : null);
+  for (const [name, entry] of Object.entries(typed)) {
+    const brand = brandNames.includes(name) ? name : resolveLender(name, brandNames) || name;
+    const other = out[brand];
+    if (!other || !((other.updated ?? "") > (entry.updated ?? ""))) out[brand] = entry;
+  }
+  return out;
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   checkFixedLoan,
   checkLoan,
   cleanReferences,
+  sharedReferences,
   contractRevert,
   dayOf,
   displayName,
@@ -612,14 +613,21 @@ function loadReferences() {
   }
 }
 
-/** The table that comes with the site. A site without the file, or with a broken one, has none. */
+/**
+ * The table that comes with the site, kept as JSON, as CSV, or both (see sharedReferences).
+ * A site without the files, or with broken ones, has none.
+ */
 async function loadSharedReferences() {
-  try {
-    const res = await fetch("data/reference-rates.json", { cache: "no-cache" });
-    return res.ok ? cleanReferences((await res.json())?.lenders) : {};
-  } catch {
-    return {};
-  }
+  const read = async (name, as) => {
+    try {
+      const res = await fetch(`data/${name}`, { cache: "no-cache" });
+      return res.ok ? await res[as]() : null;
+    } catch {
+      return null;
+    }
+  };
+  const [json, csv] = await Promise.all([read("reference-rates.json", "json"), read("reference-rates.csv", "text")]);
+  return sharedReferences(json?.lenders, csv, BRANDS);
 }
 
 function saveReferences() {
