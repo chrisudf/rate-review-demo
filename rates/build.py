@@ -14,14 +14,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cdr
-from .normalize import fee_key, has_offset, product_fees, product_rows
+from .normalize import fee_key, has_offset, product_cashback, product_fees, product_rows
 
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "site" / "data" / "rates.json"
 
 
 def build(raw: list[dict], fetched_at: str) -> dict:
     """raw = [{"brand": name, "error": str|None, "products": [product detail, ...]}, ...]"""
-    rows, brands, fees, offset = [], [], {}, []
+    rows, brands, fees, offset, cashback = [], [], {}, [], {}
     for entry in sorted(raw, key=lambda e: e["brand"].lower()):
         brand_rows = []
         for product in entry["products"]:
@@ -34,6 +34,8 @@ def build(raw: list[dict], fetched_at: str) -> dict:
                 fees[key] = product_fee
             if has_offset(product):
                 offset.append(key)
+            if product_offer := product_cashback(product):
+                cashback[key] = product_offer
         rows += brand_rows
         brands.append(
             {
@@ -49,6 +51,7 @@ def build(raw: list[dict], fetched_at: str) -> dict:
         "brands": brands,
         "fees": fees,
         "offset": sorted(set(offset)),
+        "cashback": cashback,
         "rows": rows,
     }
 

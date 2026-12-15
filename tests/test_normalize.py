@@ -1,7 +1,16 @@
 import unittest
 
 from rates.build import build
-from rates.normalize import duration_months, excluded_product, fee_key, has_offset, name_lvr, product_fees, product_rows
+from rates.normalize import (
+    duration_months,
+    excluded_product,
+    fee_key,
+    has_offset,
+    name_lvr,
+    product_cashback,
+    product_fees,
+    product_rows,
+)
 
 
 def rate(**overrides):
@@ -251,7 +260,42 @@ class OffsetTest(unittest.TestCase):
         self.assertFalse(has_offset(product(name="Basic Loan without offset")))
 
 
+def cashback(value, info=""):
+    return {"featureType": "CASHBACK_OFFER", "additionalValue": value, "additionalInfo": info}
+
+
+class CashbackTest(unittest.TestCase):
+    def offers(self, *features):
+        return product_cashback(product(features=list(features)))
+
+    def test_tiers_become_a_range(self):
+        got = self.offers(
+            {"featureType": "REDRAW"},
+            cashback("2000.00", "$2,000 cashback for eligible loans from $400,000 to $699,999."),
+            cashback("3000.0000000000", "$3,000 cashback for eligible loans of\n $700,000 or more."),
+        )
+        self.assertEqual((got["min"], got["max"]), (2000, 3000))
+        self.assertEqual(got["info"][1], "$3,000 cashback for eligible loans of $700,000 or more.")
+
+    def test_range_in_one_value(self):
+        self.assertEqual(self.offers(cashback("2,500-3,000", "Online offer"))["min"], 2500)
+        self.assertEqual(self.offers(cashback("2500.00 - 3000.00"))["max"], 3000)
+
+    def test_first_home_offers_and_junk_are_left_out(self):
+        self.assertIsNone(self.offers(cashback("3000", "If you're buying your first home, you could get $3,000")))
+        self.assertIsNone(self.offers(cashback("See terms")))
+        self.assertIsNone(self.offers(cashback("0.5", "0.5% of the loan")))
+        self.assertIsNone(self.offers({"featureType": "OFFSET"}))
+        got = self.offers(cashback("2500", "First Home Buyer offer"), cashback("2000", "Switching to us"))
+        self.assertEqual((got["min"], got["max"], got["info"]), (2000, 2000, ["Switching to us"]))
+
+
 class BuildTest(unittest.TestCase):
+    def test_build_keeps_cashback_for_products_with_rates(self):
+        raw = [{"brand": "Zed Bank", "error": None, "products": [product(features=[cashback("2000", "Refinance offer")])]}]
+        data = build(raw, "2026-12-15T00:00:00+00:00")
+        self.assertEqual(data["cashback"], {"Zed Bank|p1": {"min": 2000.0, "max": 2000.0, "info": ["Refinance offer"]}})
+
     def test_build_lists_products_with_offset(self):
         raw = [
             {

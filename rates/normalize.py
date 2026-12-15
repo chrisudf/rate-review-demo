@@ -307,8 +307,38 @@ def product_fees(product: dict) -> dict | None:
 
 
 def fee_key(brand: str, product_id: str | None) -> str:
-    """Key of a product in rates.json "fees" and "offset". Product ids repeat across white-label brands."""
+    """Key of a product in rates.json "fees", "offset" and "cashback". Product ids repeat across white-label brands."""
     return f"{brand}|{product_id}"
+
+
+_MONEY = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def product_cashback(product: dict) -> dict | None:
+    """Cashback offers a refinancing borrower might get, or None.
+
+    {"min": dollars, "max": dollars, "info": [the bank's conditions, ...]}. Banks publish one
+    CASHBACK_OFFER feature per tier ("$2,000 for loans from $400,000", "$3,000 for $700,000 or
+    more") or a range in one ("2,500-3,000"); the conditions are free text, so the range is
+    kept rather than a tier picked. Offers for first-home buyers are left out.
+    """
+    amounts, info = [], []
+    for feature in product.get("features") or []:
+        if (feature.get("featureType") or "").upper() != "CASHBACK_OFFER":
+            continue
+        text = re.sub(r"\s+", " ", feature.get("additionalInfo") or "").strip()
+        if re.search(r"first[- ]home", text, re.IGNORECASE):
+            continue
+        values = [float(v.replace(",", "")) for v in _MONEY.findall(feature.get("additionalValue") or "")]
+        values = [v for v in values if 100 <= v <= 20000]  # dollars, not a percentage or a typo
+        if not values:
+            continue
+        amounts += values
+        if text and text[:240] not in info:
+            info.append(text[:240])
+    if not amounts:
+        return None
+    return {"min": min(amounts), "max": max(amounts), "info": info[:3]}
 
 
 _NAME_NO_OFFSET = re.compile(r"\b(no|non|without)[- ]?offset\b", re.IGNORECASE)

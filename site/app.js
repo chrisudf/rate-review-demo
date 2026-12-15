@@ -44,6 +44,12 @@ function productCell(row) {
 // ---------- fees ----------
 
 const switchCost = () => Math.max(0, parseFloat($("#switch-cost").value) || 0);
+// The data's cashback map when offers are to be counted in net figures, else null.
+const countedCashback = () => ($("#count-cashback").checked ? (DATA.cashback ?? null) : null);
+
+/** "$2,000" or "$2,000–$4,000". */
+const cashbackRange = (offer) =>
+  offer.min === offer.max ? money.format(offer.min) : `${money.format(offer.min)}–${money.format(offer.max)}`;
 
 /** A product's published set-up and yearly fees; the tooltip names the fees that were counted. */
 function feesCell(row) {
@@ -54,13 +60,19 @@ function feesCell(row) {
   const text = `${money.format(fees.upfront)}${fees.more ? "+" : ""}${fees.annual ? ` + ${money.format(fees.annual)}/yr` : ""}`;
   const lines = fees.items.map(([name, amount, kind]) => `${name}: ${money.format(amount)}${kind === "yearly" ? " a year" : ""}`);
   if (fees.more) lines.push("Plus a fee with no fixed amount published.");
-  return el("td", { class: "num", title: lines.join("\n") || "No set-up or yearly fee listed." }, text);
+  const cell = el("td", { class: "num", title: lines.join("\n") || "No set-up or yearly fee listed." }, text);
+  const offer = DATA.cashback?.[feeKey(row)];
+  if (offer) {
+    // The bank's own conditions: loan size, refinance only, direct applications only.
+    cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || "See the lender's terms." }, `cashback ${cashbackRange(offer)}`));
+  }
+  return cell;
 }
 
 function breakEven(net, sameLender) {
   if (sameLender) return "—"; // a reprice has nothing to recover
   if (net.breakEvenMonths === Infinity) return "never";
-  return net.upfront > 0 ? `${Math.ceil(net.breakEvenMonths)} mths` : "at once";
+  return net.breakEvenMonths > 0 ? `${Math.ceil(net.breakEvenMonths)} mths` : "at once";
 }
 
 // ---------- one loan ----------
@@ -90,7 +102,7 @@ function renderCheck() {
     summary.replaceChildren(el("p", {}, "Fill in rate, balance, years and LVR."));
     return;
   }
-  const costs = { fees: DATA.fees, switchCost: switchCost() };
+  const costs = { fees: DATA.fees, switchCost: switchCost(), cashback: countedCashback() };
   const { offers, best, atLender } = checkLoan(DATA.rows, loan, { limit: 12, panel: PANEL, ...costs });
   const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
   const onPanel = PANEL ? " on your panel" : "";
@@ -120,9 +132,11 @@ function renderCheck() {
         {},
         net.breakEvenMonths === Infinity
           ? `After fees there is no saving: that product's ${money.format(net.annualFee)}/year in fees outweighs the lower rate.`
-          : `After fees: ${money.format(net.firstYear)} in the first year` +
-              (net.upfront > 0
-                ? `; the ${money.format(net.upfront)} it costs to switch is recovered in ${Math.ceil(net.breakEvenMonths)} months.`
+          : `After fees${net.cashback ? ` and a ${money.format(net.cashback)} cashback` : ""}: ` +
+              `${money.format(net.firstYear)} in the first year` +
+              (net.breakEvenMonths > 0
+                ? `; the ${money.format(net.upfront - net.cashback)} it costs to switch` +
+                  `${net.cashback ? " after the cashback" : ""} is recovered in ${Math.ceil(net.breakEvenMonths)} months.`
                 : "."),
         unknown,
       ),
@@ -410,6 +424,7 @@ function renderBook(records) {
     panel: PANEL,
     fees: DATA.fees,
     switchCost: switchCost(),
+    cashback: countedCashback(),
     fixedWindowDays,
     clawbackMonths,
   });
@@ -462,7 +477,7 @@ function renderBook(records) {
       ? el(
           "p",
           {},
-          `After lender fees and ${money.format(switchCost())} switching costs each, the ${refi.length} refinance ` +
+          `After lender fees${countedCashback() ? ", cashbacks" : ""} and ${money.format(switchCost())} switching costs each, the ${refi.length} refinance ` +
             `candidate${refi.length === 1 ? "" : "s"} net ${money.format(refiNet)} in the first year.`,
         )
       : "",
@@ -496,17 +511,18 @@ function csvCell(v) {
 
 /** Fee and net columns of the results CSV; blank where they do not apply or are not published. */
 function netCells(r, target) {
-  if (!target) return ["", "", "", ""];
+  if (!target) return ["", "", "", "", ""];
   const fees = DATA.fees?.[feeKey(target.row)];
+  const offer = r.status === "reprice" ? null : DATA.cashback?.[feeKey(target.row)];
   const net = target.net;
   const months = r.status === "reprice" ? "" : net.breakEvenMonths === Infinity ? "never" : Math.ceil(net.breakEvenMonths);
-  return [fees ? fees.upfront : "", fees ? fees.annual : "", Math.round(net.firstYear), months];
+  return [fees ? fees.upfront : "", fees ? fees.annual : "", offer ? offer.min : "", Math.round(net.firstYear), months];
 }
 
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "net_first_year", "break_even_months", "fixed_until", "clawback_window", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "net_first_year", "break_even_months", "fixed_until", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {
@@ -625,6 +641,19 @@ async function init() {
   });
   if (!DATA.fees) {
     $("#coverage").textContent += " Lender fees are not in this data yet, so net figures count switching costs only.";
+  }
+  // One cashback choice, shown on both tabs. The form's own listener redraws the one-loan tab.
+  const cashbackBoxes = [$("#count-cashback"), $("#book-count-cashback")];
+  for (const box of cashbackBoxes) {
+    if (!DATA.cashback) {
+      box.disabled = true;
+      box.parentElement.title = "Cashback offers are not in this data yet.";
+    }
+    box.addEventListener("change", () => {
+      for (const other of cashbackBoxes) other.checked = box.checked;
+      renderCheck();
+      if (lastRecords) renderBook(lastRecords);
+    });
   }
   $("#download").addEventListener("click", downloadResults);
   renderCheck();

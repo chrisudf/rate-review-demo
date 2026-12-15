@@ -484,3 +484,31 @@ test("scanBook marks a fixed rate ending inside the clawback window only when it
   assert.equal(by.moves.clawback, true);
   assert.match(by.moves.note, /clawback window/);
 });
+
+test("a cashback offsets the cost of moving, never a reprice", () => {
+  const net = netSavings(200, { upfront: 400, annual: 0 }, { switchCost: 800, cashback: 2000 });
+  assert.equal(net.upfront, 1200);
+  assert.equal(net.cashback, 2000);
+  assert.equal(net.firstYear, 2400 - 1200 + 2000);
+  assert.equal(net.breakEvenMonths, 0); // the cashback covers the costs
+  assert.equal(netSavings(200, { upfront: 400, annual: 0 }, { switchCost: 800, cashback: 600 }).breakEvenMonths, 3);
+  const reprice = netSavings(200, null, { switchCost: 800, cashback: 2000, sameLender: true });
+  assert.equal(reprice.cashback, 0);
+  assert.equal(reprice.firstYear, 2400);
+  // Still never worth it when the yearly fees eat the saving, cashback or not.
+  assert.equal(netSavings(20, { upfront: 0, annual: 395 }, { cashback: 2000 }).breakEvenMonths, Infinity);
+});
+
+test("checkLoan and scanBook count the low end of a cashback only when given the map", () => {
+  const rows = [row({ brand: "Westpac", productId: "w", rate: 6.6 }), row({ brand: "Other", productId: "o", rate: 6.2 })];
+  const cashback = { [feeKey(rows[1])]: { min: 2000, max: 4000, info: [] }, [feeKey(rows[0])]: { min: 3000, max: 3000, info: [] } };
+  const loan = { ...profile, rate: 7.0, years: 25, lender: "Westpac" };
+  const counted = checkLoan(rows, loan, { switchCost: 800, cashback });
+  assert.equal(counted.best.net.cashback, 2000);
+  assert.ok(Math.abs(counted.best.net.firstYear - (counted.best.annual - 800 + 2000)) < 1e-6);
+  assert.equal(counted.atLender.net.cashback, 0); // staying put earns no cashback
+  assert.equal(checkLoan(rows, loan, { switchCost: 800 }).best.net.cashback, 0);
+  const base = { lender: "", balance: "500000", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const [scan] = scanBook([{ ...base, client: "a" }], rows, ["Westpac", "Other"], { switchCost: 800, cashback });
+  assert.equal(scan.target.net.cashback, 2000);
+});

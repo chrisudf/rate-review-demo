@@ -104,7 +104,12 @@ costs to move:
 - **Current fees** are what the client pays each year today (`annual_fee` in the CSV), so
   leaving a packaged loan for a no-fee one counts in the move's favour.
 
-A reprice at the current lender has no switching cost. The book scan still flags on the rate
+- **Cashback offers** are listed under the lender's fees (hover for the bank's conditions) and
+  are left out of the sums unless "Count cashback offers" is ticked. Ticked, the low end of the
+  offer comes off the cost of moving. Conditions are free text: loan size tiers, refinance
+  only, and often direct or online applications only, which rules out a broker-lodged loan.
+
+A reprice at the current lender has no switching cost and earns no cashback. The book scan still flags on the rate
 gap alone; a candidate whose first year is negative after fees gets a note saying so.
 
 ### Weekly refresh
@@ -138,7 +143,8 @@ node --test tests/compare.test.mjs
 - The exclusion rules are name heuristics. Some products open only to members of a group may
   remain, so check eligibility, fees and package costs before acting.
 - Fees are picked by name, like the exclusions, and are an estimate: package fees are counted
-  even where the package is optional, valuation and LMI are not counted, and cashbacks are
-  ignored. A data file built before fees were collected shows switching costs only.
+  even where the package is optional, and valuation and LMI are not counted. Cashbacks are
+  not checked for eligibility, and a cashback the lender takes back if the loan leaves early
+  is not modelled. A data file built before fees were collected shows switching costs only.
 - Fixed loans are tracked by expiry date only: break costs and revert rates are not estimated.
 - Not credit assistance or advice.

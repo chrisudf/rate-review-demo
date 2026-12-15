@@ -143,18 +143,21 @@ export const feeKey = (row) => `${row.brand}|${row.productId}`;
  *  fees:             the target product's {upfront, annual}, or null when the lender publishes none.
  *  switchCost:       leaving the old lender plus government charges; paid only when the lender changes.
  *  currentAnnualFee: what the loan costs to keep today.
+ *  cashback:         dollars the new lender pays on settlement; like the costs, only on a move.
  * breakEvenMonths is Infinity when the yearly fees eat the whole saving.
  */
-export function netSavings(monthly, fees, { switchCost = 0, currentAnnualFee = 0, sameLender = false } = {}) {
+export function netSavings(monthly, fees, { switchCost = 0, currentAnnualFee = 0, sameLender = false, cashback = 0 } = {}) {
   const annualFee = fees?.annual ?? 0;
   const upfront = sameLender ? 0 : switchCost + (fees?.upfront ?? 0);
+  const back = sameLender ? 0 : cashback;
   const netMonthly = monthly - (annualFee - currentAnnualFee) / 12;
   return {
     upfront,
+    cashback: back,
     annualFee,
     netMonthly,
-    firstYear: netMonthly * 12 - upfront,
-    breakEvenMonths: netMonthly > 0 ? upfront / netMonthly : Infinity,
+    firstYear: netMonthly * 12 - upfront + back,
+    breakEvenMonths: netMonthly > 0 ? Math.max(0, upfront - back) / netMonthly : Infinity,
     feesKnown: fees != null,
   };
 }
@@ -183,14 +186,17 @@ export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
  * `panel` limits the market offers; the current lender is always checked, on the panel or not,
  * because a repricing ask needs no accreditation.
  */
-export function checkLoan(rows, loan, { limit = 10, panel = null, fees = null, switchCost = 0 } = {}) {
+export function checkLoan(rows, loan, { limit = 10, panel = null, fees = null, switchCost = 0, cashback = null } = {}) {
   // `fees` is the data's fee map; `loan.annualFee` is what the loan costs to keep today.
+  // `cashback` is the data's cashback map when offers are to be counted: the low end of each
+  // offer is used, because which tier a loan lands in is written in free text.
   const offer = (row) => {
     const gross = savings(loan, row.rate);
     const net = netSavings(gross.monthly, fees?.[feeKey(row)] ?? null, {
       switchCost,
       currentAnnualFee: loan.annualFee || 0,
       sameLender: row.brand === loan.lender,
+      cashback: cashback?.[feeKey(row)]?.min ?? 0,
     });
     return { row, ...gross, net };
   };
@@ -375,6 +381,7 @@ export function scanBook(
     today = new Date(),
     fixedWindowDays = 90,
     clawbackMonths = 24,
+    cashback = null,
   } = {},
 ) {
   const now = dayOf(today);
@@ -385,7 +392,7 @@ export function scanBook(
     if (daysLeft != null && daysLeft > fixedWindowDays) {
       return { loan, status: "fixed", note: `fixed until ${isoDay(loan.fixedUntil)}`, annual: 0, daysLeft };
     }
-    const { best, atLender } = checkLoan(rows, loan, { limit: 1, panel, fees, switchCost });
+    const { best, atLender } = checkLoan(rows, loan, { limit: 1, panel, fees, switchCost, cashback });
     const noMatch = panel ? "no matching published rate on the panel" : "no matching published rate";
     const unknownLender = loan.lenderInput && !loan.lender ? `no published rates for "${loan.lenderInput}" in this data` : null;
     // A settlement date in the future is a typo, not a clawback risk.
