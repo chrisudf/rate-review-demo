@@ -34,6 +34,8 @@ import {
   readRepayment,
   readRevert,
   readStay,
+  REFERENCE_STALE_DAYS,
+  referenceAge,
   referenceFor,
   referenceProblems,
   repayText,
@@ -42,6 +44,7 @@ import {
   sameGroup,
   scanBook,
   settleText,
+  staleText,
   suggestLenders,
   termLabel,
   tierClosed,
@@ -1326,11 +1329,11 @@ test("the shared reference rates stand in where the user's own table has none", 
     scanBook(records, rows, ["Westpac", "CommBank"], { today, references: own, sharedReferences: shared }).map((r) => [r.loan.client, r]),
   );
   assert.match(by.own.note, /rolls to 7\.57% \(contract: 8\.77% less 1\.20, reference rate listed 2026-12-15\)/);
-  assert.match(by.shared.note, /rolls to 7\.70% \(contract: 8\.90% less 1\.20, shared reference rate\)/);
+  assert.match(by.shared.note, /rolls to 7\.70% \(contract: 8\.90% less 1\.20, shared reference rate, no date: check it is current\)/);
   assert.equal(by.shared.revert.shared, true);
   assert.equal(by.own.revert.shared, undefined);
   const dated = scanBook([records[0]], rows, ["Westpac"], { today, sharedReferences: shared })[0];
-  assert.match(dated.note, /rolls to 7\.30% \(contract: 8\.50% less 1\.20, shared reference rate of 2026-11-01\)/);
+  assert.match(dated.note, /rolls to 7\.30% \(contract: 8\.50% less 1\.20, shared reference rate of 2026-11-01, 75 days old: check it is current\)/);
 });
 
 test("a hand-written reference rate table is cleaned, and its faults are named", () => {
@@ -1368,4 +1371,32 @@ test("site/data/reference-rates.json is a table the page can read", () => {
   const file = JSON.parse(readFileSync(new URL("../site/data/reference-rates.json", import.meta.url), "utf8"));
   assert.deepEqual(referenceProblems(file.lenders), []);
   assert.deepEqual(cleanReferences(file.lenders), file.lenders);
+});
+
+test("an old reference rate is still used, and flagged", () => {
+  const today = new Date(2027, 0, 15);
+  assert.equal(REFERENCE_STALE_DAYS, 60);
+  assert.equal(referenceAge("2027-01-15", today), 0);
+  assert.equal(referenceAge("2026-12-15", today), 31);
+  assert.equal(referenceAge(null, today), null);
+  assert.equal(referenceAge("last week", today), null);
+  assert.equal(staleText("2026-12-15", today), "");
+  assert.equal(staleText("2026-11-16", today), ""); // 60 days: still inside
+  assert.equal(staleText("2026-11-15", today), "61 days old: check it is current");
+  assert.equal(staleText(null, today), "no date: check it is current");
+  assert.equal(staleText("2026-12-15", today, 30), "31 days old: check it is current");
+
+  const rows = [row({ brand: "Westpac", productId: "v", rate: 6.5 })];
+  const base = { lender: "Westpac", balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI", fixed_until: "2027-03-01", rate: "5.9" };
+  const margin = { ...base, client: "margin", revert_rate: "SVR less 1.20%" };
+  const note = (options, rec = margin) => scanBook([rec], rows, ["Westpac"], { today, ...options })[0].note;
+  const table = (updated) => ({ Westpac: { OO_PI: 8.77, updated } });
+  assert.match(note({ references: table("2026-12-15") }), /reference rate listed 2026-12-15\)/);
+  assert.match(note({ references: table("2026-10-01") }), /reference rate listed 2026-10-01, 106 days old: check it is current\)/);
+  assert.match(note({ references: table(null) }), /reference rate listed, no date: check it is current\)/);
+  assert.match(note({ sharedReferences: table("2026-10-01") }), /shared reference rate of 2026-10-01, 106 days old: check it is current\)/);
+  // The rate is used all the same.
+  assert.equal(scanBook([margin], rows, ["Westpac"], { today, references: table("2026-10-01") })[0].revert.low, 7.57);
+  // A reference rate written on the row has no date to go stale.
+  assert.doesNotMatch(note({ references: table("2026-10-01") }, { ...margin, revert_rate: "8.77 less 1.20" }), /check it is current/);
 });

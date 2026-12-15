@@ -25,6 +25,7 @@ import {
   savings,
   scanBook,
   settleText,
+  staleText,
   suggestLenders,
   termLabel as termName,
   tierClosed,
@@ -244,7 +245,12 @@ function fixedParts(loan, fixed) {
                 : `, with the reference rate ${revert.shared ? "from the shared file" : "you entered"}${
                     typeof revert.listed === "string" ? `${revert.shared ? ", checked" : ""} on ${shortDate(revert.listed)}` : ""
                   }`
-            }).`
+            }).${
+              // A reference rate moves with every rate change: an old entry is used, and flagged.
+              revert.listed && staleText(typeof revert.listed === "string" ? revert.listed : null)
+                ? ` That reference rate is ${staleText(typeof revert.listed === "string" ? revert.listed : null).replace(/^no date/, "undated")}.`
+                : ""
+            }`
           : `If nothing is done at the end of the term, the loan is estimated to roll to ${range} (read from ${lender}'s comparison rates).`,
         ask ? ` Asking for ${pct(atLender.row.rate)} at rollover instead is worth about ${money.format(ask.annual)}/year.` : "",
       ),
@@ -610,7 +616,9 @@ function renderReferences() {
   const brands = Object.keys(REFERENCES).sort(byName);
   const shared = Object.keys(SHARED_REFERENCES).sort(byName);
   const entered = brands.length ? `${brands.length} lender${brands.length === 1 ? "" : "s"} entered` : "none entered";
-  $("#references-count").textContent = `Reference rates: ${entered}${shared.length ? `, ${shared.length} from the shared file` : ""}`;
+  const old = [...brands.map((b) => REFERENCES[b]), ...shared.map((b) => SHARED_REFERENCES[b])].filter((entry) => staleText(entry.updated)).length;
+  $("#references-count").textContent =
+    `Reference rates: ${entered}${shared.length ? `, ${shared.length} from the shared file` : ""}${old ? `, ${old} to check` : ""}`;
   $("#references-table").hidden = !brands.length && !shared.length;
   const line = (brand, entry, last) =>
     el(
@@ -618,7 +626,13 @@ function renderReferences() {
       {},
       el("td", {}, displayName(brand), BRANDS.includes(brand) ? "" : " (not in the data)"),
       ...REFERENCE_KINDS.map(([kind]) => el("td", { class: "num" }, entry[kind] != null ? pct(entry[kind]) : "—")),
-      el("td", {}, entry.updated ? shortDate(entry.updated) : "—"),
+      el(
+        "td",
+        {},
+        entry.updated ? shortDate(entry.updated) : "—",
+        staleText(entry.updated) ? " " : "",
+        staleText(entry.updated) ? el("span", { class: "tag refi", title: `This rate is ${staleText(entry.updated).replace(/^no date/, "undated")}.` }, "check") : "",
+      ),
       el("td", {}, last),
     );
   $("#references-table tbody").replaceChildren(

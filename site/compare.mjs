@@ -676,6 +676,25 @@ export function referenceProblems(value) {
 }
 
 /**
+ * Days after which a reference rate in a table is worth another look. The Reserve Bank's
+ * board meets about every six weeks, so past this at least one rate decision has gone by.
+ */
+export const REFERENCE_STALE_DAYS = 60;
+
+/** Whole days since a table entry's `updated` day ("2026-12-15"), or null when it has none. */
+export function referenceAge(updated, today = new Date()) {
+  const day = typeof updated === "string" ? parseDate(updated) : null;
+  return day == null ? null : dayOf(today) - day;
+}
+
+/** What to say about a table entry that should be checked again; "" for a fresh one. */
+export function staleText(updated, today = new Date(), limit = REFERENCE_STALE_DAYS) {
+  const age = referenceAge(updated, today);
+  if (age == null) return "no date: check it is current";
+  return age > limit ? `${age} days old: check it is current` : "";
+}
+
+/**
  * A lender's reference rate for a loan: {rate, updated}, or null. It is looked up in the
  * user's own table first, then in `shared`, the table kept in the repository (the result
  * then has `shared: true`). Lenders do not publish these in the data. Each kind of loan has
@@ -1125,7 +1144,9 @@ export function scanBook(
           : revert.shared
             ? `, shared reference rate${day ? ` of ${day}` : ""}`
             : `, reference rate listed${day ? ` ${day}` : ""}`;
-        notes.push(`rolls to ${revert.low.toFixed(2)}% (contract${basis}${listed})`);
+        // A reference rate moves with every rate change: an old entry is used, and flagged.
+        const stale = revert.listed ? staleText(day || null, today) : "";
+        notes.push(`rolls to ${revert.low.toFixed(2)}% (contract${basis}${listed}${stale ? `, ${stale}` : ""})`);
       } else if (revert) {
         const range = revert.low === revert.high ? `${revert.low.toFixed(2)}%` : `${revert.low.toFixed(2)}–${revert.high.toFixed(2)}%`;
         notes.push(`est. to roll to ${range} (from ${displayName(loan.lender)}'s comparison rates)`);

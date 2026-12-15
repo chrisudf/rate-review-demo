@@ -131,7 +131,12 @@ are two tables, and your own wins for the same lender and kind of loan:
   2026-12-15".
  A reference rate moves with every rate change, so each entry
 carries the day it was entered and the note repeats it ("reference rate listed
-2026-12-15"). Take the rate from the lender's most recent letter or its website.
+2026-12-15"). An entry more than 60 days old, or with no date, is still used but flagged:
+"check" beside it in the table, a count in the section's heading, and "106 days old: check
+it is current" in the note. Sixty days is `REFERENCE_STALE_DAYS` in `site/compare.mjs`: the
+Reserve Bank's board meets about every six weeks, so by then at least one rate decision has
+gone by. Saving the entry again, or changing `updated` in the shared file, clears the flag.
+Take the rate from the lender's most recent letter or its website.
 
 #### Break cost estimate
 
