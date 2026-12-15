@@ -45,6 +45,35 @@ export function resolveLender(input, brandNames) {
   return prefix.length === 1 ? prefix[0] : null;
 }
 
+/**
+ * Autocomplete: lenders matching what has been typed so far, best match first.
+ * Matches the display name, the CDR name and the aliases above ("cba", "commonw" -> CommBank).
+ * Every typed word must start a word of the name; a name that starts with the query ranks first.
+ */
+export function suggestLenders(input, brandNames, { limit = 8 } = {}) {
+  const query = squash(input);
+  if (!query) return [];
+  const words = query.split(" ");
+  const score = (name) => {
+    if (name === query) return 0;
+    if (name.startsWith(query)) return 1;
+    const parts = name.split(" ");
+    if (words.every((w) => parts.some((p) => p.startsWith(w)))) return 2;
+    // "stgeorge", "mestate": ignore the spaces, but only once there is enough to go on.
+    return query.length >= 3 && name.replaceAll(" ", "").includes(query.replaceAll(" ", "")) ? 3 : Infinity;
+  };
+  return brandNames
+    .map((brand) => {
+      const aliases = Object.keys(LENDER_ALIASES).filter((a) => LENDER_ALIASES[a] === brand);
+      const names = [displayName(brand), brand, ...aliases].map(squash);
+      return { brand, score: Math.min(...names.map(score)) };
+    })
+    .filter((m) => m.score < Infinity)
+    .sort((a, b) => a.score - b.score || displayName(a.brand).localeCompare(displayName(b.brand)))
+    .slice(0, limit)
+    .map((m) => m.brand);
+}
+
 /** Monthly repayment. Interest-only = interest; P&I = standard amortising payment. */
 export function monthlyRepayment(balance, annualRatePct, years, repayment = "PI") {
   const r = annualRatePct / 100 / 12;
@@ -96,6 +125,25 @@ export function savings(loan, offerRate) {
   const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
   const then = monthlyRepayment(loan.balance, offerRate, loan.years, loan.repayment);
   return { monthly: now - then, annual: (now - then) * 12, gap: loan.rate - offerRate };
+}
+
+/**
+ * What one lender offers for this loan: its cheapest variable products (one row per product)
+ * and its cheapest fixed rate for each term, shortest term first.
+ */
+export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
+  const own = rows.filter((r) => r.brand === brand);
+  const cheapestPer = (list, key) => {
+    const best = new Map();
+    for (const row of [...list].sort(byRate)) if (!best.has(key(row))) best.set(key(row), row);
+    return [...best.values()];
+  };
+  const variable = own.filter((r) => matches(r, { ...loan, type: "VARIABLE" }));
+  const fixed = own.filter((r) => matches(r, { ...loan, type: "FIXED", fixedMonths: r.fixedMonths }));
+  return {
+    variable: cheapestPer(variable, (r) => r.product).slice(0, variableLimit),
+    fixed: cheapestPer(fixed, (r) => r.fixedMonths).sort((a, b) => a.fixedMonths - b.fixedMonths),
+  };
 }
 
 /** One loan against the market and against its own lender. */

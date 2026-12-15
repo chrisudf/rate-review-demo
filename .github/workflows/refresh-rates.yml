@@ -41,7 +41,7 @@ jobs:
       - name: Check before publishing
         run: python -m rates.check site/data/rates.json --previous "$RUNNER_TEMP/previous.json"
 
-      - name: Skip when no rate changed
+      - name: Did any rate change?
         id: diff
         run: |
           python - "$RUNNER_TEMP/previous.json" <<'EOF'
@@ -65,8 +65,12 @@ jobs:
           git pull --rebase origin main
           git push
 
+      - name: Keep the old file when nothing changed
+        if: steps.diff.outputs.changed != 'true'
+        run: git checkout -- site/data/rates.json
+
+      # Always runs: site code may have changed even when the rates have not.
       - name: Check out the Pages repo
-        if: steps.diff.outputs.changed == 'true'
         uses: actions/checkout@v4
         with:
           repository: chrisudf/chrisudf.github.io
@@ -75,7 +79,6 @@ jobs:
           path: pages
 
       - name: Publish site/ to /rate-review/
-        if: steps.diff.outputs.changed == 'true'
         working-directory: pages
         run: |
           rm -rf rate-review

@@ -55,6 +55,33 @@
           </label>
         </form>
 
+        <section class="finder" aria-labelledby="finder-title">
+          <h2 id="finder-title">Best deal at one lender</h2>
+          <div class="combo">
+            <input id="lender-search" type="text" role="combobox" aria-labelledby="finder-title"
+              aria-autocomplete="list" aria-expanded="false" aria-controls="lender-options"
+              placeholder="Type a lender, e.g. NAB, CBA, Macquarie" autocomplete="off" spellcheck="false" />
+            <ul id="lender-options" role="listbox" aria-label="Lenders" hidden></ul>
+          </div>
+          <div id="lender-summary" class="summary" aria-live="polite"></div>
+          <div class="table-wrap" id="lender-table" hidden>
+            <table id="lender-deals">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Product</th>
+                  <th class="num">Rate</th>
+                  <th class="num">Comparison</th>
+                  <th class="num">Repayment / mth</th>
+                  <th class="num">Saving / mth</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        <h2>Lowest variable rates across all lenders</h2>
         <div id="check-summary" class="summary" aria-live="polite"></div>
         <div class="table-wrap">
           <table id="offers">

@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import {
   bestOffers,
   checkLoan,
+  lenderDeals,
   matches,
   monthlyRepayment,
   parseCsv,
   resolveLender,
   scanBook,
+  suggestLenders,
   toLoan,
 } from "../site/compare.mjs";
 
@@ -86,6 +88,39 @@ test("resolveLender maps broker shorthand to CDR brand names", () => {
   assert.equal(resolveLender("ANZ", BRANDS), "ANZ");
   assert.equal(resolveLender("Nowhere Bank", BRANDS), null);
   assert.equal(resolveLender("", BRANDS), null);
+});
+
+test("suggestLenders completes names, aliases and partial words", () => {
+  const names = [...BRANDS, "St.George Bank", "Bank of Melbourne", "Great Southern Bank", "Southern Cross Credit Union"];
+  assert.deepEqual(suggestLenders("na", names), ["NATIONAL AUSTRALIA BANK"]);
+  assert.equal(suggestLenders("cba", names)[0], "CommBank");
+  assert.equal(suggestLenders("commonw", names)[0], "CommBank");
+  assert.deepEqual(suggestLenders("anz", names), ["ANZ", "ANZ Plus"]);
+  assert.equal(suggestLenders("stgeo", names)[0], "St.George Bank");
+  assert.equal(suggestLenders("melb", names)[0], "Bank of Melbourne");
+  // Starting with the query beats containing the word.
+  assert.deepEqual(suggestLenders("southern", names), ["Southern Cross Credit Union", "Great Southern Bank"]);
+  assert.deepEqual(suggestLenders("  ", names), []);
+  assert.deepEqual(suggestLenders("zzz", names), []);
+  assert.equal(suggestLenders("bank", names, { limit: 2 }).length, 2);
+});
+
+test("lenderDeals returns one lender's cheapest products and one fixed rate per term", () => {
+  const rows = [
+    row({ brand: "A", product: "Basic", rate: 6.4 }),
+    row({ brand: "A", product: "Basic", rate: 6.3 }),
+    row({ brand: "A", product: "Offset", rate: 6.5 }),
+    row({ brand: "A", product: "Low LVR", rate: 6.0, lvrMax: 60 }),
+    row({ brand: "A", product: "Fix", type: "FIXED", fixedMonths: 36, rate: 6.2 }),
+    row({ brand: "A", product: "Fix", type: "FIXED", fixedMonths: 12, rate: 6.6 }),
+    row({ brand: "A", product: "Fix plus", type: "FIXED", fixedMonths: 12, rate: 6.45 }),
+    row({ brand: "B", product: "Cheaper elsewhere", rate: 5.5 }),
+  ];
+  const got = lenderDeals(rows, profile, "A");
+  assert.deepEqual(got.variable.map((r) => [r.product, r.rate]), [["Basic", 6.3], ["Offset", 6.5]]);
+  assert.deepEqual(got.fixed.map((r) => [r.fixedMonths, r.rate]), [[12, 6.45], [36, 6.2]]);
+  assert.deepEqual(lenderDeals(rows, profile, "Nobody"), { variable: [], fixed: [] });
+  assert.equal(lenderDeals(rows, profile, "A", { variableLimit: 1 }).variable.length, 1);
 });
 
 test("parseCsv handles quotes, CRLF, BOM and blank lines", () => {
