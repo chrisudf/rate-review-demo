@@ -546,6 +546,17 @@ export function estimateRevertRate(rows, loan, fees = null) {
   return { low: Math.min(...found), high: Math.max(...found), count: found.length };
 }
 
+/**
+ * The rate a fixed loan rolls to: the one in the client's contract when the loan carries it
+ * (`loan.revertRate`, from the lender's letter or the loan contract), else the estimate.
+ * Same shape as estimateRevertRate, with `contract: true` and no range when it is the
+ * client's own figure. A contract rate needs no lender in the data.
+ */
+export function rollRate(rows, loan, fees = null) {
+  if (loan.revertRate > 0) return { low: loan.revertRate, high: loan.revertRate, count: 0, contract: true };
+  return estimateRevertRate(rows, loan, fees);
+}
+
 /** 24 -> "2-year", 18 -> "18-month". */
 export const termLabel = (months) => (months % 12 === 0 ? `${months / 12}-year` : `${months}-month`);
 
@@ -567,7 +578,7 @@ export function overFixedTerm(offer, monthsLeft) {
  * offer priced by overFixedTerm with the estimated break cost counted, plus
  *  monthsLeft,
  *  breaking: estimateBreakCost's result, or null (then no break cost is counted),
- *  revert:   estimateRevertRate's result, or null.
+ *  revert:   rollRate's result (the contract rate, or the estimate), or null.
  */
 export function checkFixedLoan(rows, loan, daysLeft, options = {}) {
   const monthsLeft = daysLeft / DAYS_PER_MONTH;
@@ -577,7 +588,7 @@ export function checkFixedLoan(rows, loan, daysLeft, options = {}) {
   return {
     monthsLeft,
     breaking,
-    revert: estimateRevertRate(rows, loan, options.fees ?? null),
+    revert: rollRate(rows, loan, options.fees ?? null),
     offers: checked.offers.map(priced),
     best: priced(checked.best),
     atLender: priced(checked.atLender),
@@ -660,6 +671,11 @@ export const BOOK_FIELDS = [
       "fixed_to", "rate_expiry", "rate_expiry_date"],
   },
   {
+    key: "revert_rate", label: "Revert rate in the contract (%)",
+    names: ["revert_rate", "revert_to_rate", "reversion_rate", "rollover_rate", "roll_to_rate", "roll_off_rate", "rate_after_fixed",
+      "rate_after_fixed_term", "variable_rate_after_fixed", "revert_variable_rate", "contract_revert_rate"],
+  },
+  {
     key: "settled", label: "Settlement date",
     names: ["settled", "settlement_date", "settled_date", "date_settled", "settlement", "loan_settlement_date", "funded_date", "drawdown_date"],
   },
@@ -737,6 +753,7 @@ export function toLoan(rec, brandNames) {
     annualFee: num(rec.annual_fee) || 0, // optional column: package or service fees paid today
     offset: YES.has(squash(rec.offset)), // optional column: the client uses an offset account
     fixedUntil: parseDate(rec.fixed_until), // optional column: last day of a fixed-rate term
+    revertRate: String(rec.revert_rate ?? "").trim() ? num(rec.revert_rate) : null, // optional column: the rate the contract rolls to
     settled: parseDate(rec.settled), // optional column: settlement date of a loan the broker wrote
     purpose: readPurpose(rec.purpose),
     repayment: readRepayment(rec.repayment),
@@ -749,6 +766,9 @@ export function toLoan(rec, brandNames) {
   if (!loan.purpose) problems.push("purpose");
   if (!loan.repayment) problems.push("repayment");
   if (rec.fixed_until && loan.fixedUntil == null) problems.push("fixed_until (a date, e.g. 2027-03-31 or 31/03/2027)");
+  if (loan.revertRate != null && !(loan.revertRate >= MIN_RATE_PCT && loan.revertRate < 20)) {
+    problems.push("revert_rate (as a percentage, e.g. 7.49)");
+  }
   if (rec.settled && loan.settled == null) problems.push("settled (a date, e.g. 2025-06-30 or 30/06/2025)");
   if (Number.isNaN(loan.lvr)) loan.lvr = null;
   else if (loan.lvr > 0 && loan.lvr <= 1.5) loan.lvr *= 100; // 0.74 exported for 74%
@@ -868,13 +888,15 @@ export function scanBook(
     }
     if (daysLeft != null && daysLeft >= 0) {
       // What matters at rollover is the rate the loan lands on, not the fixed rate it leaves.
-      const revert = estimateRevertRate(rows, loan, fees);
+      const revert = rollRate(rows, loan, fees);
       const rolled = revert
         ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel, today })
         : { best, atLender };
       const target = rolled.atLender ?? rolled.best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
-      if (revert) {
+      if (revert?.contract) {
+        notes.push(`rolls to ${revert.low.toFixed(2)}% (contract)`);
+      } else if (revert) {
         const range = revert.low === revert.high ? `${revert.low.toFixed(2)}%` : `${revert.low.toFixed(2)}–${revert.high.toFixed(2)}%`;
         notes.push(`est. to roll to ${range} (from ${displayName(loan.lender)}'s comparison rates)`);
       }

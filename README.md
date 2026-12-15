@@ -93,6 +93,15 @@ percent where their figures are consistent. It is still an estimate: it depends 
 list being read correctly, it is the rate for a new loan today and not the client's contract,
 and lenders with packages and basic products give a wide range.
 
+#### Revert rate from the contract
+
+Where the client's contract or the lender's expiry letter gives the rate, put it in a
+`revert_rate` column (or "Revert rate in the contract" on the one-loan form) and it is used
+instead of the estimate: the note reads "rolls to 7.49% (contract)" and the results CSV says
+`contract` in `revert_rate_from`. It also prices a fixed loan at a lender the data has no
+rates for. Contracts often state the rate as a margin off a reference rate that moves, so
+enter the figure from the most recent letter.
+
 #### Break cost estimate
 
 For a fixed loan with longer to run than the window, the scan estimates what the lender would

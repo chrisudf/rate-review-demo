@@ -29,6 +29,7 @@ import {
   readRepayment,
   repayText,
   resolveLender,
+  rollRate,
   sameGroup,
   scanBook,
   suggestLenders,
@@ -992,4 +993,58 @@ test("a move inside one banking group earns no cashback", () => {
   assert.doesNotMatch(scanBook([{ ...base, lender: "Westpac" }], rows, names, { cashback })[0].note ?? "", /banking group/);
   // Not counting cashbacks at all: nothing was lost, so nothing to say.
   assert.doesNotMatch(scanBook([{ ...base, lender: "BOQ" }], rows, names)[0].note ?? "", /banking group/);
+});
+
+test("a revert rate from the client's contract replaces the estimate", () => {
+  const today = new Date(2027, 0, 15);
+  const rows = [
+    row({ brand: "Westpac", productId: "v", rate: 6.5 }),
+    row({ brand: "Westpac", productId: "f", type: "FIXED", fixedMonths: 24, rate: 6.7, comparisonRate: comparisonRate(6.7, 8.2, 24) }),
+    row({ brand: "Cheap Bank", productId: "c", rate: 6.1 }),
+  ];
+  const loan = { ...profile, lender: "Westpac", rate: 5.9, years: 25 };
+  assert.deepEqual(rollRate(rows, loan), { low: 8.2, high: 8.2, count: 1 });
+  assert.deepEqual(rollRate(rows, { ...loan, revertRate: 7.49 }), { low: 7.49, high: 7.49, count: 0, contract: true });
+  assert.deepEqual(rollRate(rows, { ...loan, lender: null, revertRate: 7.49 }), { low: 7.49, high: 7.49, count: 0, contract: true });
+  assert.equal(rollRate(rows, { ...loan, lender: null, revertRate: null }), null);
+  assert.equal(checkFixedLoan(rows, { ...loan, revertRate: 7.49 }, 400).revert.contract, true);
+
+  const brands = ["Westpac", "Cheap Bank"];
+  const base = { balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI", fixed_until: "2027-03-01", rate: "5.9" };
+  const out = scanBook(
+    [
+      { ...base, client: "contract", lender: "Westpac", revert_rate: "7.49%" },
+      { ...base, client: "estimate", lender: "Westpac", revert_rate: "" },
+      { ...base, client: "elsewhere", lender: "Some Credit Union", revert_rate: "7.9" },
+      { ...base, client: "typo", lender: "Westpac", revert_rate: "0.0749" },
+      { ...base, client: "words", lender: "Westpac", revert_rate: "SVR less 1%" },
+    ],
+    rows,
+    brands,
+    { today, switchCost: 800 },
+  );
+  const by = Object.fromEntries(out.map((r) => [r.loan.client, r]));
+  assert.equal(by.contract.status, "expiring");
+  assert.equal(by.contract.revert.contract, true);
+  assert.ok(Math.abs(by.contract.target.gap - 0.99) < 1e-9); // 7.49% in the contract, 6.50% to ask for
+  assert.match(by.contract.note, /rolls to 7\.49% \(contract\)/);
+  assert.doesNotMatch(by.contract.note, /est\. to roll/);
+  assert.ok(by.contract.annual < by.estimate.annual); // the estimate was 8.20%
+  assert.match(by.estimate.note, /est\. to roll to 8\.20%/);
+  // A lender with no published rates: no estimate was possible, the contract rate still prices it.
+  assert.equal(by.elsewhere.status, "expiring");
+  assert.equal(by.elsewhere.target.row.brand, "Cheap Bank");
+  assert.ok(Math.abs(by.elsewhere.target.gap - 1.8) < 1e-9);
+  assert.ok(by.elsewhere.annual > 0);
+  assert.equal(by.typo.status, "error");
+  assert.match(by.typo.note, /revert_rate/);
+  assert.equal(by.words.status, "error");
+
+  // A variable loan ignores the column; CRM headers for it are recognised.
+  assert.equal(toLoan({ ...base, fixed_until: "", revert_rate: "7.49" }, brands).revertRate, 7.49);
+  assert.equal(toLoan({ ...base, fixed_until: "" }, brands).revertRate, null);
+  const [exported] = parseCsv("Client,Interest Rate,Rollover Rate\nA,6.1,7.49\n");
+  const mapping = mapColumns(Object.keys(exported));
+  assert.equal(mapping.revert_rate, "rollover_rate");
+  assert.equal(mapping.rate, "interest_rate");
 });

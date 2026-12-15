@@ -153,6 +153,7 @@ function readLoan() {
     annualFee: Math.max(0, parseFloat(f.get("annualFee")) || 0),
     offset: f.get("offset") === "on",
     fixedUntil: parseDate(f.get("fixedUntil")), // a day number, or null for a variable loan
+    revertRate: parseFloat(f.get("revertRate")) || null, // from the client's contract; blank to estimate it
     type: "VARIABLE",
   };
 }
@@ -193,7 +194,9 @@ function fixedParts(loan, fixed) {
       el(
         "p",
         {},
-        `If nothing is done at the end of the term, the loan is estimated to roll to ${range} (read from ${lender}'s comparison rates).`,
+        revert.contract
+          ? `If nothing is done at the end of the term, the loan rolls to ${range} (the rate entered from the contract).`
+          : `If nothing is done at the end of the term, the loan is estimated to roll to ${range} (read from ${lender}'s comparison rates).`,
         ask ? ` Asking for ${pct(atLender.row.rate)} at rollover instead is worth about ${money.format(ask.annual)}/year.` : "",
       ),
     );
@@ -618,7 +621,7 @@ function renderBook(records) {
           `${expiring} fixed rate${expiring === 1 ? " ends" : "s end"} within ${fixedWindowDays} days: ` +
             "the target is the variable rate to ask for at rollover." +
             (lastScan.some((r) => r.status === "expiring" && r.revert)
-              ? " The saving is against the rate the loan is estimated to roll to, read from the lender's comparison rates."
+              ? " The saving is against the rate the loan rolls to: the contract's where the file gives one, otherwise an estimate read from the lender's comparison rates."
               : ""),
         )
       : "",
@@ -676,7 +679,7 @@ function netCells(r, target) {
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "cashback_closes", "cashback_repayable", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "est_break_cost", "clawback_window", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "cashback_closes", "cashback_repayable", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "revert_rate_from", "est_break_cost", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {
@@ -695,6 +698,7 @@ function downloadResults() {
         ...netCells(r, hasSaving(r) ? t : null),
         r.loan.fixedUntil != null ? isoDay(r.loan.fixedUntil) : "",
         r.revert ? r.revert.low : "",
+        r.revert ? (r.revert.contract ? "contract" : "estimate") : "",
         r.breakCost != null ? Math.round(r.breakCost) : "",
         r.clawback ? "yes" : "",
         r.note ?? "",

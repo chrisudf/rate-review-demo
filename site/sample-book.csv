@@ -1,13 +1,14 @@
-client,lender,balance,rate,years_left,lvr,purpose,repayment,offset,fixed_until,settled
-Client A (sample),CBA,612000,6.99,27,74,Owner Occupied,P&I,,,{today-40m}
-Client B (sample),Westpac,455000,7.24,22,61,Owner Occupied,P&I,,,
-Client C (sample),NAB,780000,6.59,29,79,Owner Occupied,P&I,yes,,
-Client D (sample),ANZ,390000,7.49,18,55,Investment,Interest Only,,,{today-9m}
-Client E (sample),NAB,520000,6.29,25,68,Owner Occupied,P&I,,{today+40d},
-Client F (sample),Suncorp Bank,348000,7.05,20,58,Owner Occupied,P&I,,,
-Client G (sample),BOQ,705000,7.15,28,82,Owner Occupied,P&I,,,
-Client H (sample),Macquarie,610000,6.84,26,70,Investment,P&I,,{today+400d},
-Client I (sample),Bendigo Bank,275000,7.39,14,45,Owner Occupied,P&I,,,
-Client J (sample),St George,830000,6.95,29,78,Owner Occupied,P&I,yes,,{today-14m}
-Client K (sample),Westpac,540000,5.89,24,66,Owner Occupied,P&I,,{today+500d},
-Client L (sample),CBA,480000,7.19,23,72,Owner Occupied,P&I,,{today+700d},
+client,lender,balance,rate,years_left,lvr,purpose,repayment,offset,fixed_until,settled,revert_rate
+Client A (sample),CBA,612000,6.99,27,74,Owner Occupied,P&I,,,{today-40m},
+Client B (sample),Westpac,455000,7.24,22,61,Owner Occupied,P&I,,,,
+Client C (sample),NAB,780000,6.59,29,79,Owner Occupied,P&I,yes,,,
+Client D (sample),ANZ,390000,7.49,18,55,Investment,Interest Only,,,{today-9m},
+Client E (sample),NAB,520000,6.29,25,68,Owner Occupied,P&I,,{today+40d},,
+Client F (sample),Suncorp Bank,348000,7.05,20,58,Owner Occupied,P&I,,,,
+Client G (sample),BOQ,705000,7.15,28,82,Owner Occupied,P&I,,,,
+Client H (sample),Macquarie,610000,6.84,26,70,Investment,P&I,,{today+400d},,
+Client I (sample),Bendigo Bank,275000,7.39,14,45,Owner Occupied,P&I,,,,
+Client J (sample),St George,830000,6.95,29,78,Owner Occupied,P&I,yes,,{today-14m},
+Client K (sample),Westpac,540000,5.89,24,66,Owner Occupied,P&I,,{today+500d},,
+Client L (sample),CBA,480000,7.19,23,72,Owner Occupied,P&I,,{today+700d},,
+Client M (sample),ING,465000,6.19,24,71,Owner Occupied,P&I,,{today+60d},,7.34
