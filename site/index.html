@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en-AU">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rate Review · home-loan rate gap checker</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <h1>Rate Review</h1>
+        <p class="lede">
+          Is a client paying more than they need to? Compare their variable rate with what every
+          lender publishes through the Consumer Data Right.
+        </p>
+        <p class="meta" id="data-meta">Loading published rates…</p>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <nav class="tabs" role="tablist">
+        <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="true">Check one loan</button>
+        <button role="tab" id="tab-book" aria-controls="panel-book" aria-selected="false">Scan a client book</button>
+      </nav>
+
+      <section id="panel-check" role="tabpanel" aria-labelledby="tab-check">
+        <form id="loan-form" class="grid">
+          <label>Current rate (% p.a.)
+            <input name="rate" type="number" step="0.01" min="1" max="15" value="6.89" required />
+          </label>
+          <label>Loan balance ($)
+            <input name="balance" type="number" step="1000" min="10000" value="600000" required />
+          </label>
+          <label>Years remaining
+            <input name="years" type="number" step="1" min="1" max="40" value="26" required />
+          </label>
+          <label>LVR (%)
+            <input name="lvr" type="number" step="1" min="1" max="100" value="72" required />
+          </label>
+          <label>Purpose
+            <select name="purpose">
+              <option value="OO">Owner occupied</option>
+              <option value="INV">Investment</option>
+            </select>
+          </label>
+          <label>Repayments
+            <select name="repayment">
+              <option value="PI">Principal &amp; interest</option>
+              <option value="IO">Interest only</option>
+            </select>
+          </label>
+          <label class="wide">Current lender (optional)
+            <select name="lender" id="lender-select"><option value="">—</option></select>
+          </label>
+        </form>
+
+        <div id="check-summary" class="summary" aria-live="polite"></div>
+        <div class="table-wrap">
+          <table id="offers">
+            <thead>
+              <tr>
+                <th>Lender</th>
+                <th>Product</th>
+                <th class="num">Rate</th>
+                <th class="num">Comparison</th>
+                <th class="num">Repayment / mth</th>
+                <th class="num">Saving / mth</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" hidden>
+        <p>
+          Upload a CSV of variable-rate loans. The file is read in your browser and never uploaded.
+          Columns: <code>client, lender, balance, rate, years_left, lvr, purpose, repayment</code>.
+        </p>
+        <div class="actions">
+          <label class="button">Choose CSV<input type="file" id="book-file" accept=".csv,text/csv" hidden /></label>
+          <button type="button" id="load-sample">Load sample book</button>
+          <label class="inline">Flag when cheaper by at least
+            <input type="number" id="threshold" value="0.25" step="0.05" min="0" max="3" /> %
+          </label>
+          <button type="button" id="download" disabled>Download results</button>
+        </div>
+        <div id="book-summary" class="summary" aria-live="polite"></div>
+        <div class="table-wrap">
+          <table id="book">
+            <thead>
+              <tr>
+                <th>Client</th>
+                <th>Lender</th>
+                <th class="num">Balance</th>
+                <th class="num">Rate</th>
+                <th>Action</th>
+                <th>Target</th>
+                <th class="num">Target rate</th>
+                <th class="num">Saving / yr</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap foot">
+      <p>
+        Demo only. Rates are what lenders publish through the Consumer Data Right, filtered to
+        loans an ordinary borrower can apply for; eligibility, fees and package costs vary, and
+        this is not credit assistance or advice. <span id="coverage"></span>
+      </p>
+    </footer>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

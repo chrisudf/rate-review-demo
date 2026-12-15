@@ -1,0 +1,60 @@
+# Rate Review
+
+A demo tool for Australian mortgage brokers: is a client paying more than they need to?
+
+It compares a variable home-loan rate with every rate lenders publish through the
+**Consumer Data Right (CDR)**, and shows the saving in dollars.
+
+- **Check one loan**: enter rate, balance, years left, LVR, purpose and repayment type. See the
+  lowest matching published rates, the best rate at the client's current lender (a repricing
+  ask), and the saving per month and year.
+- **Scan a client book**: load a CSV of variable-rate loans. Each client is marked
+  *Ask lender to reprice* (their own lender publishes a rate at least the threshold lower),
+  *Refinance candidate* (only another lender does) or *OK*, sorted by annual saving. The file is
+  read in the browser and never uploaded. Results download as CSV.
+
+## How the data works
+
+`rates/` is a small Python package (standard library only):
+
+1. `cdr.py` reads the CDR register (`api.cdr.gov.au`) for every banking brand's public product
+   endpoint, then fetches `RESIDENTIAL_MORTGAGES` products and their details. Product data is
+   public: no credentials, no customer data. Each bank supports different API versions, so
+   requests negotiate `x-v` from the bank's 406 reply.
+2. `normalize.py` turns product details into flat rate rows and irons out how banks differ:
+   LVR as `0.8` or `80`, fixed terms as `P2Y` or `P24M`, LVR bands written only in the product
+   name, purpose or repayment type given only in the name. It drops rates that are not a fair
+   comparison for an ordinary refinance: bridging, construction, lines of credit, green or
+   upgrade top-ups, scheme and member-group loans (veterans, defence, essential workers),
+   revert rates on fixed products, and rows where the name contradicts the fields.
+3. `build.py` writes `site/data/rates.json`.
+
+```
+python -m rates.build                       # fetch every lender (about 3 minutes)
+python -m rates.build --save-raw raw.json   # keep the raw product details too
+python -m rates.build --from-raw raw.json   # rebuild offline from a saved dump
+```
+
+The site is static (`site/`): `compare.mjs` holds the matching and repayment maths with no DOM,
+`app.js` the page.
+
+```
+python -m http.server 8177 --directory site
+```
+
+## Tests
+
+```
+python -m unittest discover -s tests -t .
+node --test tests/compare.test.mjs
+```
+
+## Limits
+
+- Only what lenders publish through the CDR. A few lenders block or time out at fetch time;
+  they are listed in the page footer. Interest-rate discounts negotiated for a client are not
+  published, which is exactly why the repricing ask is worth making.
+- The exclusion rules are name heuristics. Some products open only to members of a group may
+  remain, so check eligibility, fees and package costs before acting.
+- Variable rates only in the book scan; fixed-rate expiries are not tracked yet.
+- Not credit assistance or advice.

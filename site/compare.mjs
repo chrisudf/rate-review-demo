@@ -1,0 +1,202 @@
+// Pure comparison logic: no DOM, so it runs the same in the browser and under `node --test`.
+
+const DISPLAY_NAMES = {
+  "NATIONAL AUSTRALIA BANK": "NAB",
+  "ING BANK (Australia) Ltd": "ING",
+  "Macquarie Bank Limited": "Macquarie",
+  "Bank of Queensland Limited": "BOQ",
+  "Auswide Bank Ltd": "Auswide Bank",
+  "BNK Bank (Goldfields Money/BCHL)": "BNK Bank",
+};
+
+// What brokers type in a CSV -> the CDR brand name.
+const LENDER_ALIASES = {
+  nab: "NATIONAL AUSTRALIA BANK",
+  "national australia bank": "NATIONAL AUSTRALIA BANK",
+  cba: "CommBank",
+  "commonwealth bank": "CommBank",
+  commbank: "CommBank",
+  ing: "ING BANK (Australia) Ltd",
+  boq: "Bank of Queensland Limited",
+  "bank of queensland": "Bank of Queensland Limited",
+  macquarie: "Macquarie Bank Limited",
+  stgeorge: "St.George Bank",
+  "st george": "St.George Bank",
+  "st.george": "St.George Bank",
+  amp: "AMP - My AMP",
+  "anz plus": "ANZ Plus",
+};
+
+export function displayName(brand) {
+  return DISPLAY_NAMES[brand] ?? brand;
+}
+
+const squash = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Map a lender name as typed ("NAB", "Commonwealth Bank") to a CDR brand name, or null. */
+export function resolveLender(input, brandNames) {
+  const key = squash(input);
+  if (!key) return null;
+  const alias = LENDER_ALIASES[key] ?? LENDER_ALIASES[String(input).toLowerCase().trim()];
+  if (alias && brandNames.includes(alias)) return alias;
+  const exact = brandNames.find((b) => squash(b) === key || squash(displayName(b)) === key);
+  if (exact) return exact;
+  const prefix = brandNames.filter((b) => squash(b).startsWith(key + " "));
+  return prefix.length === 1 ? prefix[0] : null;
+}
+
+/** Monthly repayment. Interest-only = interest; P&I = standard amortising payment. */
+export function monthlyRepayment(balance, annualRatePct, years, repayment = "PI") {
+  const r = annualRatePct / 100 / 12;
+  if (repayment === "IO") return balance * r;
+  const n = Math.max(1, Math.round(years * 12));
+  if (r === 0) return balance / n;
+  return (balance * r) / (1 - Math.pow(1 + r, -n));
+}
+
+/**
+ * Does a rate row apply to this loan?
+ * profile: {purpose: "OO"|"INV", repayment: "PI"|"IO", lvr, balance, type: "VARIABLE"|"FIXED", fixedMonths}
+ */
+export function matches(row, profile) {
+  if (row.type !== (profile.type ?? "VARIABLE")) return false;
+  if (row.type === "FIXED" && row.fixedMonths !== profile.fixedMonths) return false;
+  if (row.purpose !== "ANY" && row.purpose !== profile.purpose) return false;
+  if (row.repayment !== "ANY" && row.repayment !== profile.repayment) return false;
+  const lvr = profile.lvr;
+  if (lvr != null && !Number.isNaN(lvr)) {
+    if (row.lvrMin != null && lvr < row.lvrMin) return false;
+    if (row.lvrMax != null && lvr > row.lvrMax) return false;
+  }
+  const bal = profile.balance;
+  if (bal != null && !Number.isNaN(bal)) {
+    if (row.balMin != null && bal < row.balMin) return false;
+    if (row.balMax != null && bal > row.balMax) return false;
+  }
+  return true;
+}
+
+const byRate = (a, b) =>
+  a.rate - b.rate || (a.comparisonRate ?? 99) - (b.comparisonRate ?? 99) || a.brand.localeCompare(b.brand);
+
+/** Cheapest matching row per lender, cheapest lender first. */
+export function bestOffers(rows, profile, { limit = 10, brand = null } = {}) {
+  const best = new Map();
+  for (const row of rows) {
+    if (brand && row.brand !== brand) continue;
+    if (!matches(row, profile)) continue;
+    const cur = best.get(row.brand);
+    if (!cur || byRate(row, cur) < 0) best.set(row.brand, row);
+  }
+  return [...best.values()].sort(byRate).slice(0, limit);
+}
+
+/** Savings from moving `loan` ({balance, years, repayment, rate}) to `offer`. */
+export function savings(loan, offerRate) {
+  const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
+  const then = monthlyRepayment(loan.balance, offerRate, loan.years, loan.repayment);
+  return { monthly: now - then, annual: (now - then) * 12, gap: loan.rate - offerRate };
+}
+
+/** One loan against the market and against its own lender. */
+export function checkLoan(rows, loan, { limit = 10 } = {}) {
+  const offers = bestOffers(rows, loan, { limit }).map((row) => ({ row, ...savings(loan, row.rate) }));
+  const lenderRow = loan.lender ? bestOffers(rows, loan, { limit: 1, brand: loan.lender })[0] : null;
+  return {
+    offers,
+    best: offers[0] ?? null,
+    atLender: lenderRow ? { row: lenderRow, ...savings(loan, lenderRow.rate) } : null,
+  };
+}
+
+const PURPOSES = { oo: "OO", "owner occupied": "OO", owner: "OO", inv: "INV", investment: "INV", investor: "INV" };
+const REPAYMENTS = { pi: "PI", "p&i": "PI", "principal and interest": "PI", io: "IO", "interest only": "IO" };
+
+/** CSV text -> array of objects keyed by lower-case header. Handles quoted fields. */
+export function parseCsv(text) {
+  const records = [];
+  let field = "";
+  let record = [];
+  let quoted = false;
+  const src = String(text).replace(/^﻿/, "");
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quoted) {
+      if (ch === '"' && src[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") {
+      record.push(field);
+      field = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && src[i + 1] === "\n") i++;
+      record.push(field);
+      field = "";
+      if (record.some((f) => f.trim() !== "")) records.push(record);
+      record = [];
+    } else field += ch;
+  }
+  record.push(field);
+  if (record.some((f) => f.trim() !== "")) records.push(record);
+  if (!records.length) return [];
+  const header = records[0].map((h) => h.trim().toLowerCase());
+  return records.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
+
+const num = (v) => {
+  const n = parseFloat(String(v ?? "").replace(/[$,%\s]/g, ""));
+  return Number.isFinite(n) ? n : NaN;
+};
+
+/** Validate one CSV row into a loan, or return {error}. */
+export function toLoan(rec, brandNames) {
+  const loan = {
+    client: rec.client || rec.name || "",
+    lenderInput: rec.lender || "",
+    lender: resolveLender(rec.lender, brandNames),
+    balance: num(rec.balance),
+    rate: num(rec.rate),
+    years: num(rec.years_left ?? rec.years),
+    lvr: num(rec.lvr),
+    purpose: PURPOSES[String(rec.purpose ?? "").toLowerCase().trim()] ?? null,
+    repayment: REPAYMENTS[String(rec.repayment ?? "").toLowerCase().trim()] ?? null,
+    type: "VARIABLE",
+  };
+  const problems = [];
+  if (!(loan.balance > 0)) problems.push("balance");
+  if (!(loan.rate > 0 && loan.rate < 20)) problems.push("rate");
+  if (!(loan.years > 0)) problems.push("years_left");
+  if (!loan.purpose) problems.push("purpose");
+  if (!loan.repayment) problems.push("repayment");
+  if (Number.isNaN(loan.lvr)) loan.lvr = null;
+  return problems.length ? { ...loan, error: `check ${problems.join(", ")}` } : loan;
+}
+
+/**
+ * Scan a book of variable-rate loans. A client is flagged when a cheaper rate exists:
+ *  - "Ask lender to reprice": their own lender publishes a rate at least `threshold` lower.
+ *  - "Refinance candidate":   only another lender is at least `threshold` lower.
+ */
+export function scanBook(records, rows, brandNames, { threshold = 0.25 } = {}) {
+  const results = records.map((rec) => {
+    const loan = toLoan(rec, brandNames);
+    if (loan.error) return { loan, status: "error", note: loan.error, annual: 0 };
+    const { best, atLender } = checkLoan(rows, loan, { limit: 1 });
+    if (!best) return { loan, status: "none", note: "no matching published rate", annual: 0 };
+    let status = "ok";
+    let target = best;
+    if (atLender && atLender.gap >= threshold) {
+      status = "reprice";
+      target = atLender;
+    } else if (best.gap >= threshold) {
+      status = "refinance";
+    }
+    const note = loan.lenderInput && !loan.lender ? `no published rates for "${loan.lenderInput}" in this data` : "";
+    return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, note };
+  });
+  const order = { reprice: 0, refinance: 1, ok: 2, none: 3, error: 4 };
+  return results.sort((a, b) => order[a.status] - order[b.status] || b.annual - a.annual);
+}
