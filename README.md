@@ -140,6 +140,22 @@ the others stay; dates come across as they are, so an old entry is still flagged
 names are matched as in a client book ("NAB", "Commonwealth Bank"), and the page says which
 names it could not place. An exported file can be put in the repository as
 `site/data/reference-rates.json` to share it with everyone.
+
+"Export as CSV" downloads the same table as `reference-rates.csv` for a spreadsheet, one
+lender a line, and "Import a file" reads a CSV as well as the JSON file:
+
+```
+lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source
+Westpac,8.77,,,9.6,2026-12-15,https://www.westpac.com.au/...
+NAB,8.5,,,,15/12/2026,
+```
+
+A CSV needs a lender column and at least one rate column; the rest are optional. Headers
+are read loosely ("Lender" or "Bank"; "OO_PI" or "Owner occ. P&I"; "updated", "entered" or
+"date"), a rate may carry a "%", and a date may be day first as a spreadsheet writes it. A
+row with no date comes in undated, and is flagged until it is saved again. A lender on
+several lines is put together. The shared file in the repository stays JSON: to share a
+spreadsheet, import it and use "Export my rates".
  A reference rate moves with every rate change, so each entry
 carries the day it was entered and the note repeats it ("reference rate listed
 2026-12-15"). An entry more than 60 days old, or with no date, is still used but flagged:

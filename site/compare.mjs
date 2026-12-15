@@ -421,6 +421,14 @@ export function parseCsv(text) {
   return records.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
+/** One cell of a CSV file: quoted when it must be, and never read as a formula. */
+export function csvCell(v) {
+  const s = String(v ?? "");
+  // Leading = + - @ would run as a formula when the CSV is opened in Excel.
+  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
 const num = (v) => {
   const n = parseFloat(String(v ?? "").replace(/[$,%\s]/g, ""));
   return Number.isFinite(n) ? n : NaN;
@@ -657,14 +665,80 @@ export function exportReferences(table) {
   return `${JSON.stringify({ about, lenders: cleanReferences(table) }, null, 2)}\n`;
 }
 
+// The columns of a reference rates CSV, with the headers each may go by (as parseCsv spells
+// them: "Owner occ. P&I" is "owner_occ_p_i"). The first of each is what referencesToCsv writes.
+const REFERENCE_COLUMNS = {
+  lender: ["lender", "bank", "brand", "lender_name"],
+  OO_PI: ["oo_pi", "owner_occ_p_i", "owner_occ_pi", "owner_occupied_p_i", "owner_occupied_pi"],
+  OO_IO: ["oo_io", "owner_occ_io", "owner_occupied_io"],
+  INV_PI: ["inv_pi", "investment_p_i", "investment_pi", "investor_p_i", "investor_pi"],
+  INV_IO: ["inv_io", "investment_io", "investor_io"],
+  updated: ["updated", "entered", "date", "as_at", "checked"],
+  source: ["source", "link", "url"],
+};
+
 /**
- * Read a file of reference rates: exportReferences's text, the shared file, or a bare table.
+ * A table as a CSV file, one lender a line, for a spreadsheet: the columns are lender,
+ * OO_PI, OO_IO, INV_PI, INV_IO, updated and source. importReferences reads it back.
+ */
+export function referencesToCsv(table) {
+  const cleaned = cleanReferences(table);
+  const kinds = REFERENCE_KINDS.map(([kind]) => kind);
+  const lines = [["lender", ...kinds, "updated", "source"].join(",")];
+  for (const brand of Object.keys(cleaned).sort((a, b) => a.localeCompare(b))) {
+    const entry = cleaned[brand];
+    lines.push([brand, ...kinds.map((kind) => entry[kind] ?? ""), entry.updated ?? "", entry.source ?? ""].map(csvCell).join(","));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * The lenders of a reference rates CSV, in the shape cleanReferences takes; null when the
+ * text has no lender column or no rate column, so is not such a file. Rates may carry a
+ * "%" and dates may be day first, as a spreadsheet writes them ("15/12/2026"); a date that
+ * cannot be read is left out, and the entry then counts as undated. A lender on several
+ * lines (one a kind of loan, say) is put together.
+ */
+function referencesFromCsv(text) {
+  const records = parseCsv(text);
+  if (!records.length) return null;
+  const column = Object.fromEntries(
+    Object.entries(REFERENCE_COLUMNS).map(([field, names]) => [field, names.find((name) => name in records[0])]),
+  );
+  const kinds = REFERENCE_KINDS.map(([kind]) => kind).filter((kind) => column[kind]);
+  if (!column.lender || !kinds.length) return null;
+  const lenders = {};
+  for (const rec of records) {
+    const name = rec[column.lender];
+    if (!name) continue;
+    const entry = (lenders[name] ??= {});
+    for (const kind of kinds) {
+      const rate = num(rec[column[kind]]);
+      if (Number.isFinite(rate)) entry[kind] = rate;
+    }
+    const day = column.updated ? parseDate(rec[column.updated]) : null;
+    if (day != null) entry.updated = isoDay(day);
+    if (column.source && rec[column.source]) entry.source = rec[column.source];
+  }
+  return lenders;
+}
+
+/**
+ * Read a file of reference rates: exportReferences's text, the shared file, a bare table, or
+ * a CSV with a lender column and at least one rate column (see referencesToCsv).
  * Returns {table, unknown, dropped}: lender names are resolved as they would be in a book
  * ("NAB", "Commonwealth Bank"), names that match no lender in `brandNames` go to `unknown`,
- * and entries with no usable rate to `dropped`. Throws on text that is not JSON.
+ * and entries with no usable rate to `dropped`. Throws on text that is neither.
  */
 export function importReferences(text, brandNames) {
-  const parsed = JSON.parse(text);
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    const lenders = referencesFromCsv(text);
+    if (!lenders) throw error;
+    parsed = { lenders };
+  }
   const plain = (v) => v && typeof v === "object" && !Array.isArray(v);
   const lenders = plain(parsed) && "lenders" in parsed ? parsed.lenders : parsed;
   const cleaned = cleanReferences(lenders);

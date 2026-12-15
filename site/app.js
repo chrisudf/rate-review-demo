@@ -10,6 +10,8 @@ import {
   dayOf,
   displayName,
   exportReferences,
+  referencesToCsv,
+  csvCell,
   feeKey,
   importReferences,
   isoDay,
@@ -649,6 +651,7 @@ function renderReferences() {
     `Reference rates: ${entered}${shared.length ? `, ${shared.length} from the shared file` : ""}${old ? `, ${old} to check` : ""}`;
   $("#references-table").hidden = !brands.length && !shared.length;
   $("#reference-export").disabled = !brands.length;
+  $("#reference-export-csv").disabled = !brands.length;
   const line = (brand, entry, last) =>
     el(
       "tr",
@@ -718,6 +721,8 @@ function wireReferences() {
   };
   // The user's own entries, in the shared file's shape: for another computer, or for the repository.
   $("#reference-export").addEventListener("click", () => download("reference-rates.json", exportReferences(REFERENCES), "application/json"));
+  // The same entries as a spreadsheet would want them; "Import a file" reads either.
+  $("#reference-export-csv").addEventListener("click", () => download("reference-rates.csv", referencesToCsv(REFERENCES), "text/csv"));
   $("#reference-import").addEventListener("change", async (e) => {
     const file = e.target.files[0];
     e.target.value = ""; // so choosing the same file again reads it again
@@ -888,13 +893,6 @@ function renderBook(records) {
     errors ? el("p", { class: "muted" }, `${errors} row(s) need fixing; see "Fix row".`) : "",
   );
   $("#download").disabled = !lastScan.length;
-}
-
-function csvCell(v) {
-  const s = String(v ?? "");
-  // Leading = + - @ would run as a formula when the CSV is opened in Excel.
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 /** Fee and net columns of the results CSV; blank where they do not apply or are not published. */

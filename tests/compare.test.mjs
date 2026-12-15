@@ -15,6 +15,8 @@ import {
   estimateBreakCost,
   estimateRevertRate,
   exportReferences,
+  referencesToCsv,
+  csvCell,
   feeKey,
   impliedRevertRate,
   importReferences,
@@ -1441,7 +1443,10 @@ test("the reference rate table can be exported and read back", () => {
   assert.deepEqual(importReferences('{"ANZ": {"OO_IO": 9.3, "updated": "2026-12-01"}}', BRANDS).table, { ANZ: { OO_IO: 9.3, updated: "2026-12-01" } });
   assert.deepEqual(importReferences("[]", BRANDS), { table: {}, unknown: [], dropped: [] });
   assert.deepEqual(importReferences('{"lenders": null}', BRANDS), { table: {}, unknown: [], dropped: [] });
-  assert.throws(() => importReferences("lender,OO_PI\nNAB,8.5", BRANDS), SyntaxError);
+  // Text that is neither JSON nor a reference rates CSV.
+  assert.throws(() => importReferences("not a file", BRANDS), SyntaxError);
+  assert.throws(() => importReferences("client,lender,balance\nA,NAB,500000", BRANDS), SyntaxError);
+  assert.throws(() => importReferences("", BRANDS), SyntaxError);
 });
 
 test("a lender moving its variable rates after an entry was made flags the entry", () => {
@@ -1510,4 +1515,51 @@ test("lenders that moved lately are listed, newest first", () => {
   assert.equal(recentMoves(moves, today, 200).length, 4);
   assert.deepEqual(recentMoves(undefined, today), []);
   assert.deepEqual(recentMoves([], today), []);
+});
+
+test("the reference rate table can be exported as CSV and read back", () => {
+  const own = {
+    Westpac: { OO_PI: 8.77, INV_IO: 9.6, updated: "2026-12-15", source: "https://example.com/rates?a=1,b=2" },
+    ANZ: { OO_IO: 9.3, updated: null },
+  };
+  const text = referencesToCsv(own);
+  assert.equal(
+    text,
+    'lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source\nANZ,,9.3,,,,\nWestpac,8.77,,,9.6,2026-12-15,"https://example.com/rates?a=1,b=2"\n',
+  );
+  assert.deepEqual(importReferences(text, BRANDS), { table: own, unknown: [], dropped: [] });
+  assert.equal(referencesToCsv({}), "lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source\n");
+
+  // As a spreadsheet would write it: its own headers, "%" on the rates, day-first dates.
+  const sheet = [
+    "Bank,Owner occ. P&I,Investment IO,Entered,Link",
+    "NAB,8.50%,9.45%,15/12/2026,https://example.com/nab",
+    "Commonwealth Bank,8.8,,1 Dec 2026,",
+    "Some Credit Union,8.2,,15/12/2026,",
+    "Westpac,n/a,,15/12/2026,",
+    "ANZ,8.6,,next week,not a link",
+    ",8.1,,15/12/2026,",
+  ].join("\r\n");
+  assert.deepEqual(importReferences(sheet, BRANDS), {
+    table: {
+      "NATIONAL AUSTRALIA BANK": { OO_PI: 8.5, INV_IO: 9.45, updated: "2026-12-15", source: "https://example.com/nab" },
+      CommBank: { OO_PI: 8.8, updated: "2026-12-01" },
+      ANZ: { OO_PI: 8.6, updated: null }, // a date that cannot be read: undated, so flagged
+    },
+    unknown: ["Some Credit Union"],
+    dropped: ["Westpac"],
+  });
+
+  // A lender on several lines is put together; a rate column alone is enough.
+  const split = "lender,inv_pi,oo_pi\nWestpac,9.1,\nWestpac,,8.77\n";
+  assert.deepEqual(importReferences(split, BRANDS).table, { Westpac: { OO_PI: 8.77, INV_PI: 9.1, updated: null } });
+  // A fraction is not a percentage, and a file with no rate column is not a reference rates file.
+  assert.deepEqual(importReferences("lender,OO_PI\nNAB,0.085", BRANDS), { table: {}, unknown: [], dropped: ["NAB"] });
+  assert.throws(() => importReferences("lender,updated\nNAB,2026-12-15", BRANDS), SyntaxError);
+
+  assert.equal(csvCell("a,b"), '"a,b"');
+  assert.equal(csvCell('say "hi"'), '"say ""hi"""');
+  assert.equal(csvCell("=1+1"), "'=1+1");
+  assert.equal(csvCell(8.77), "8.77");
+  assert.equal(csvCell(null), "");
 });
