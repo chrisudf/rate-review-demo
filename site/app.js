@@ -1,9 +1,13 @@
 import {
+  BOOK_FIELDS,
+  applyColumns,
   checkLoan,
   displayName,
   feeKey,
   isoDay,
   lenderDeals,
+  mapColumns,
+  missingColumns,
   monthlyRepayment,
   parseCsv,
   resolveLender,
@@ -578,10 +582,80 @@ function sampleDates(text, today = new Date()) {
   });
 }
 
-let lastRecords = null;
-async function loadBook(text) {
-  lastRecords = parseCsv(text);
+// ---------- the file's columns ----------
+
+// Column choices the user made, by header layout: {"client,lender,...": {field: header}}.
+const COLUMNS_KEY = "rate-review.columns";
+const COLUMNS_KEPT = 8;
+
+let lastRecords = null; // rows under the book's own column names: what the scan reads
+let rawRecords = []; // rows as the file has them
+let fileHeaders = [];
+let columns = {}; // book field -> header of the file, "=value" for every row, or ""
+
+function savedColumns(headers) {
+  try {
+    return JSON.parse(localStorage.getItem(COLUMNS_KEY))?.[headers.join(",")] ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function saveColumns(headers, mapping) {
+  try {
+    const all = JSON.parse(localStorage.getItem(COLUMNS_KEY)) ?? {};
+    const key = headers.join(",");
+    delete all[key]; // re-added last, so the oldest layouts are the ones dropped
+    all[key] = mapping;
+    for (const old of Object.keys(all).slice(0, -COLUMNS_KEPT)) delete all[old];
+    localStorage.setItem(COLUMNS_KEY, JSON.stringify(all));
+  } catch {
+    // Private browsing or storage disabled: the choice lasts until the page is closed.
+  }
+}
+
+function renderColumns() {
+  const box = $("#columns");
+  box.hidden = !rawRecords.length;
+  if (!rawRecords.length) return;
+  const missing = missingColumns(columns);
+  const used = BOOK_FIELDS.filter((f) => columns[f.key]).length;
+  $("#columns-count").textContent = missing.length ? `${missing.length} to choose` : `${used} matched`;
+  const warn = $("#columns-missing");
+  warn.hidden = !missing.length;
+  warn.textContent = missing.length
+    ? `Not found in this file: ${missing.join(", ")}. Choose the column for each, or a value for every row where one is offered.`
+    : "";
+  if (missing.length) box.open = true;
+  const firstValue = (header) => rawRecords.find((rec) => rec[header])?.[header] ?? "";
+  $("#columns-list").replaceChildren(
+    ...BOOK_FIELDS.map((field) => {
+      const select = el(
+        "select",
+        { "data-field": field.key },
+        el("option", { value: "" }, "— not in this file —"),
+        ...(field.fill ?? []).map(([value, label]) => el("option", { value }, label)),
+        ...fileHeaders.map((h) => el("option", { value: h }, h)),
+      );
+      select.value = columns[field.key] ?? "";
+      const from = columns[field.key];
+      const example = from && !from.startsWith("=") ? `e.g. ${firstValue(from) || "(blank)"}` : "";
+      return el("label", {}, field.need ? `${field.label} *` : field.label, select, el("span", { class: "eg" }, example));
+    }),
+  );
+}
+
+function rescan() {
+  lastRecords = applyColumns(rawRecords, columns);
   renderBook(lastRecords);
+}
+
+async function loadBook(text) {
+  rawRecords = parseCsv(text);
+  fileHeaders = Object.keys(rawRecords[0] ?? {}).filter(Boolean);
+  columns = mapColumns(fileHeaders, savedColumns(fileHeaders), rawRecords);
+  renderColumns();
+  rescan();
 }
 
 // ---------- wiring ----------
@@ -636,6 +710,14 @@ async function init() {
   });
   $("#load-sample").addEventListener("click", async () => {
     await loadBook(sampleDates(await (await fetch("sample-book.csv")).text()));
+  });
+  $("#columns-list").addEventListener("change", (e) => {
+    const field = e.target.dataset.field;
+    if (!field) return;
+    columns[field] = e.target.value;
+    saveColumns(fileHeaders, columns);
+    renderColumns();
+    rescan();
   });
   $("#threshold").addEventListener("input", () => lastRecords && renderBook(lastRecords));
   $("#fixed-window").addEventListener("input", () => lastRecords && renderBook(lastRecords));

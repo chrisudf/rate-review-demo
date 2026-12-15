@@ -139,6 +139,8 @@
         <p>
           Upload a CSV of home loans. The file is read in your browser and never uploaded.
           Columns: <code>client, lender, balance, rate, years_left, lvr, purpose, repayment</code>.
+          An export from a CRM or aggregator with other headers works too: its columns are matched
+          after loading and can be changed under "Columns".
         </p>
         <p class="muted">
           Optional columns: <code>annual_fee</code> (package or service fees the client pays today),
@@ -167,6 +169,15 @@
           </label>
           <button type="button" id="download" disabled>Download results</button>
         </div>
+        <details class="panel" id="columns" hidden>
+          <summary>Columns <span class="chip" id="columns-count"></span></summary>
+          <p class="muted">
+            How this file's columns are read. Change any that are wrong; the choice is remembered
+            in this browser for files with the same headers. Fields marked * are needed for a scan.
+          </p>
+          <p id="columns-missing" class="columns-missing" hidden></p>
+          <div class="columns" id="columns-list"></div>
+        </details>
         <div id="book-summary" class="summary" aria-live="polite"></div>
         <div class="table-wrap">
           <table id="book">

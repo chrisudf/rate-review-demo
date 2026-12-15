@@ -229,6 +229,24 @@ const PURPOSES = {
   investor: "INV",
 };
 const YES = new Set(["y", "yes", "true", "1", "offset"]);
+
+/** "Owner Occupied", "Investment - Residential", "Non owner occupied" -> "OO" | "INV" | null. */
+export function readPurpose(text) {
+  const s = squash(text);
+  if (PURPOSES[s]) return PURPOSES[s];
+  if (/\binvest|\bnon owner|\bnot owner|\brental\b/.test(s)) return "INV";
+  if (/\bowner|\boccup|\bppor\b|\bppr\b|\bo o\b/.test(s)) return "OO";
+  return null;
+}
+
+/** "P&I", "Principal & Interest", "Interest Only (5 yrs)" -> "PI" | "IO" | null. */
+export function readRepayment(text) {
+  const s = squash(text);
+  if (REPAYMENTS[s]) return REPAYMENTS[s];
+  if (/\binterest only\b|\bint only\b|\bio\b|\bi o\b/.test(s)) return "IO";
+  if (/\bprincipal\b|\bp i\b|\bpi\b|\bp and i\b/.test(s)) return "PI";
+  return null;
+}
 const REPAYMENTS = {
   pi: "PI",
   "p i": "PI",
@@ -290,6 +308,7 @@ const num = (v) => {
 };
 
 const DAY_MS = 86400000;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const pad2 = (n) => String(n).padStart(2, "0");
 
 /**
@@ -297,12 +316,18 @@ const pad2 = (n) => String(n).padStart(2, "0");
  * Returns a day number (days since 1970-01-01) or null. Dates are whole days, so no time zones.
  */
 export function parseDate(text) {
-  const s = String(text ?? "").trim();
+  // An export's time of day is dropped: "2027-03-31T00:00:00", "31/03/2027 12:00 AM".
+  const s = String(text ?? "").trim().replace(/[T\s]+\d{1,2}:\d{2}.*$/, "");
+  const year = (t) => (t.length === 2 ? 2000 + +t : +t);
   let y, m, d;
   let hit;
   if ((hit = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) [y, m, d] = [+hit[1], +hit[2], +hit[3]];
-  else if ((hit = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(s))) {
-    [d, m, y] = [+hit[1], +hit[2], hit[3].length === 2 ? 2000 + +hit[3] : +hit[3]];
+  else if ((hit = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(s))) [d, m, y] = [+hit[1], +hit[2], year(hit[3])];
+  else if ((hit = /^(\d{1,2})[\s-]([A-Za-z]{3,9})[\s-](\d{2}|\d{4})$/.exec(s))) {
+    // "31 Mar 2027", "31-March-27"
+    m = MONTHS.indexOf(hit[2].slice(0, 3).toLowerCase()) + 1;
+    if (!m) return null;
+    [d, y] = [+hit[1], year(hit[3])];
   } else return null;
   const time = Date.UTC(y, m - 1, d);
   const back = new Date(time);
@@ -363,13 +388,151 @@ const termLabel = (months) => (months % 12 === 0 ? `${months / 12}-year` : `${mo
 
 const monthsAgo = (n) => (n < 1 ? "less than a month ago" : n === 1 ? "1 month ago" : `${n} months ago`);
 
+/**
+ * The columns a book can have, and the headers they go by in CRM and aggregator exports
+ * (as parseCsv spells them: lower case, words joined by "_"). Earlier names win, so a file
+ * with both "current_balance" and "loan_amount" reads the balance.
+ * `need` marks what a scan cannot do without; `or` names columns that can stand in;
+ * `fill` offers one value for every row when the file has no such column; `reads` tells
+ * whether a value is one the field understands, for headers like "Loan Type" that hold the
+ * purpose in one export and "Variable" or "Fixed" in the next.
+ */
+export const BOOK_FIELDS = [
+  {
+    key: "client", label: "Client",
+    names: ["client", "name", "client_name", "customer", "customer_name", "borrower", "borrower_name", "borrowers",
+      "applicant", "applicant_name", "applicants", "primary_applicant", "contact", "contact_name", "full_name", "account_name"],
+  },
+  {
+    key: "lender", label: "Lender",
+    names: ["lender", "lender_name", "current_lender", "bank", "funder", "institution", "financier"],
+  },
+  {
+    key: "balance", label: "Balance", need: true,
+    names: ["balance", "loan_balance", "current_balance", "current_loan_balance", "outstanding_balance", "balance_outstanding",
+      "outstanding", "principal_outstanding", "loan_amount", "current_loan_amount", "amount", "loan_limit", "limit", "principal"],
+  },
+  {
+    key: "rate", label: "Interest rate (%)", need: true,
+    names: ["rate", "interest_rate", "current_rate", "current_interest_rate", "loan_rate", "actual_rate", "customer_rate",
+      "effective_rate", "variable_rate", "int_rate"],
+  },
+  {
+    key: "years_left", label: "Years left", need: true, or: ["months_left", "loan_end"],
+    names: ["years_left", "years", "remaining_term", "remaining_term_years", "remaining_term_yrs", "term_remaining", "remaining_years",
+      "years_remaining", "loan_term_remaining", "term_years", "loan_term_years", "loan_term", "term"],
+    fill: [["=25", "Assume 25 years for every loan"], ["=30", "Assume 30 years for every loan"]],
+  },
+  {
+    key: "months_left", label: "Months left (if no years)",
+    names: ["months_left", "remaining_months", "months_remaining", "remaining_term_months", "term_remaining_months",
+      "term_months", "loan_term_months"],
+  },
+  {
+    key: "loan_end", label: "Loan end date (if no years)",
+    names: ["loan_end", "loan_end_date", "maturity_date", "loan_maturity_date", "maturity", "loan_expiry_date", "end_date", "expiry_date"],
+  },
+  {
+    key: "lvr", label: "LVR (%)", or: ["property_value"],
+    names: ["lvr", "current_lvr", "loan_to_value", "loan_to_value_ratio", "ltv", "lvr_at_settlement", "original_lvr", "settlement_lvr"],
+  },
+  {
+    key: "property_value", label: "Property value (if no LVR)",
+    names: ["property_value", "security_value", "valuation", "estimated_value", "current_value", "property_valuation",
+      "security_valuation", "purchase_price"],
+  },
+  {
+    key: "purpose", label: "Purpose", need: true,
+    names: ["purpose", "loan_purpose", "occupancy", "occupancy_type", "property_purpose", "primary_purpose", "property_use", "loan_type"],
+    fill: [["=OO", "All owner occupied"], ["=INV", "All investment"]],
+    reads: (value) => readPurpose(value) != null,
+  },
+  {
+    key: "repayment", label: "Repayment type", need: true,
+    names: ["repayment", "repayment_type", "repayments", "repayment_method", "payment_type", "p_i_or_io", "pi_io", "interest_type"],
+    fill: [["=PI", "All principal & interest"], ["=IO", "All interest only"]],
+    reads: (value) => readRepayment(value) != null,
+  },
+  { key: "annual_fee", label: "Annual fee", names: ["annual_fee", "package_fee", "annual_package_fee", "yearly_fee"] },
+  { key: "offset", label: "Offset account", names: ["offset", "offset_account", "has_offset", "offset_linked", "offset_facility"] },
+  {
+    key: "fixed_until", label: "Fixed rate ends",
+    names: ["fixed_until", "fixed_rate_expiry", "fixed_rate_expiry_date", "fixed_expiry", "fixed_expiry_date", "fixed_rate_end_date",
+      "fixed_rate_end", "fixed_end_date", "fixed_term_end", "fixed_term_end_date", "fixed_term_expiry", "fixed_rate_maturity",
+      "fixed_to", "rate_expiry", "rate_expiry_date"],
+  },
+  {
+    key: "settled", label: "Settlement date",
+    names: ["settled", "settlement_date", "settled_date", "date_settled", "settlement", "loan_settlement_date", "funded_date", "drawdown_date"],
+  },
+];
+
+/**
+ * Which header of a file feeds each book field: {field: header | "=value" | ""}.
+ * `saved` is what the user chose before for this layout; "" there means "leave this one out".
+ * A header feeds one field only, and "=value" (from the field's `fill`) is used for every row.
+ * Given the file's `records`, a field with `reads` only takes a column it can read a value of.
+ */
+export function mapColumns(headers, saved = {}, records = []) {
+  const present = new Set(headers.filter(Boolean));
+  const mapping = {};
+  const taken = new Set();
+  const usable = (field, choice) =>
+    choice === "" || (choice?.startsWith("=") ? (field.fill ?? []).some(([v]) => v === choice) : present.has(choice));
+  for (const field of BOOK_FIELDS) {
+    if (!usable(field, saved[field.key])) continue;
+    mapping[field.key] = saved[field.key];
+    if (present.has(mapping[field.key])) taken.add(mapping[field.key]);
+  }
+  for (const field of BOOK_FIELDS) {
+    if (field.key in mapping) continue;
+    const readable = (name) => !field.reads || !records.length || records.some((rec) => field.reads(rec[name]));
+    const hit = field.names.find((name) => present.has(name) && !taken.has(name) && readable(name));
+    mapping[field.key] = hit ?? "";
+    if (hit) taken.add(hit);
+  }
+  return mapping;
+}
+
+/** Fields a scan needs that the mapping leaves empty, by label. */
+export function missingColumns(mapping) {
+  return BOOK_FIELDS.filter((f) => f.need && !mapping[f.key] && !(f.or ?? []).some((k) => mapping[k])).map((f) => f.label);
+}
+
+/**
+ * Rows of a file, as parseCsv gives them, rewritten with the book's own column names.
+ * Years left can come from months or from the loan's end date, and LVR from the property value.
+ */
+export function applyColumns(records, mapping, { today = new Date() } = {}) {
+  const now = dayOf(today);
+  return records.map((rec) => {
+    const out = {};
+    for (const { key } of BOOK_FIELDS) {
+      const from = mapping[key];
+      if (from) out[key] = from.startsWith("=") ? from.slice(1) : (rec[from] ?? "");
+    }
+    if (!out.years_left) {
+      const months = num(out.months_left);
+      const end = parseDate(out.loan_end);
+      if (months > 0) out.years_left = String(Math.round((months / 12) * 100) / 100);
+      else if (end != null && end > now) out.years_left = String(Math.round(((end - now) / 365.25) * 100) / 100);
+    }
+    if (!out.lvr) {
+      const value = num(out.property_value);
+      const balance = Math.abs(num(out.balance));
+      if (value > 0 && balance > 0) out.lvr = String(Math.round((balance / value) * 1000) / 10);
+    }
+    return out;
+  });
+}
+
 /** Validate one CSV row into a loan, or return {error}. */
 export function toLoan(rec, brandNames) {
   const loan = {
     client: rec.client || rec.name || "",
     lenderInput: rec.lender || "",
     lender: resolveLender(rec.lender, brandNames),
-    balance: num(rec.balance),
+    balance: Math.abs(num(rec.balance)), // some exports show what is owed as a negative
     rate: num(rec.rate),
     years: num(rec.years_left ?? rec.years),
     lvr: num(rec.lvr),
@@ -377,8 +540,8 @@ export function toLoan(rec, brandNames) {
     offset: YES.has(squash(rec.offset)), // optional column: the client uses an offset account
     fixedUntil: parseDate(rec.fixed_until), // optional column: last day of a fixed-rate term
     settled: parseDate(rec.settled), // optional column: settlement date of a loan the broker wrote
-    purpose: PURPOSES[squash(rec.purpose)] ?? null,
-    repayment: REPAYMENTS[squash(rec.repayment)] ?? null,
+    purpose: readPurpose(rec.purpose),
+    repayment: readRepayment(rec.repayment),
     type: "VARIABLE",
   };
   const problems = [];
@@ -390,6 +553,7 @@ export function toLoan(rec, brandNames) {
   if (rec.fixed_until && loan.fixedUntil == null) problems.push("fixed_until (a date, e.g. 2027-03-31 or 31/03/2027)");
   if (rec.settled && loan.settled == null) problems.push("settled (a date, e.g. 2025-06-30 or 30/06/2025)");
   if (Number.isNaN(loan.lvr)) loan.lvr = null;
+  else if (loan.lvr > 0 && loan.lvr <= 1.5) loan.lvr *= 100; // 0.74 exported for 74%
   return problems.length ? { ...loan, error: `check ${problems.join(", ")}` } : loan;
 }
 

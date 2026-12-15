@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyColumns,
   bestOffers,
   checkLoan,
   dayOf,
@@ -8,12 +9,16 @@ import {
   feeKey,
   isoDay,
   lenderDeals,
+  mapColumns,
   matches,
+  missingColumns,
   monthlyRepayment,
   monthsBetween,
   netSavings,
   parseCsv,
   parseDate,
+  readPurpose,
+  readRepayment,
   resolveLender,
   scanBook,
   suggestLenders,
@@ -595,4 +600,103 @@ test("scanBook flags a fixed loan only when the saving repays the break cost in 
   assert.equal(by["recent"].status, "break");
   assert.equal(by["recent"].clawback, true);
   assert.deepEqual(scan.map((r) => r.status), ["break", "break", "fixed", "fixed", "fixed"]);
+});
+
+test("mapColumns finds a CRM export's headers and keeps one header per field", () => {
+  const csv =
+    "Client Name,Current Lender,Loan Amount,Current Balance ($),Interest Rate (%),Remaining Term (Months),Security Value," +
+    "Loan Purpose,Repayment Type,Fixed Rate Expiry Date,Settlement Date,Notes\n" +
+    'Pat Lee,CBA,"$650,000","$612,000.00",6.99%,324,"$830,000",Owner Occupied,Principal & Interest,31 Mar 2027,2024-08-16T00:00:00,x\n';
+  const records = parseCsv(csv);
+  const mapping = mapColumns(Object.keys(records[0]));
+  assert.equal(mapping.client, "client_name");
+  assert.equal(mapping.lender, "current_lender");
+  assert.equal(mapping.balance, "current_balance"); // the balance, not the amount first borrowed
+  assert.equal(mapping.rate, "interest_rate");
+  assert.equal(mapping.years_left, "");
+  assert.equal(mapping.months_left, "remaining_term_months");
+  assert.equal(mapping.lvr, "");
+  assert.equal(mapping.property_value, "security_value");
+  assert.equal(mapping.fixed_until, "fixed_rate_expiry_date");
+  assert.equal(mapping.settled, "settlement_date");
+  assert.deepEqual(missingColumns(mapping), []);
+
+  const [rec] = applyColumns(records, mapping, { today: new Date(2026, 11, 15) });
+  assert.equal(rec.years_left, "27");
+  assert.equal(rec.lvr, "73.7");
+  const loan = toLoan(rec, BRANDS);
+  assert.equal(loan.error, undefined);
+  assert.equal(loan.client, "Pat Lee");
+  assert.equal(loan.balance, 612000);
+  assert.equal(loan.rate, 6.99);
+  assert.equal(loan.purpose, "OO");
+  assert.equal(loan.repayment, "PI");
+  assert.equal(isoDay(loan.fixedUntil), "2027-03-31");
+  assert.equal(isoDay(loan.settled), "2024-08-16");
+});
+
+test("mapColumns honours saved choices, fills and names what is missing", () => {
+  const headers = ["borrower", "bank", "loan_amount", "rate", "maturity_date", "type", "amount"];
+  const auto = mapColumns(headers);
+  assert.equal(auto.balance, "loan_amount");
+  assert.equal(auto.loan_end, "maturity_date");
+  assert.deepEqual(missingColumns(auto), ["Purpose", "Repayment type"]);
+
+  const saved = { balance: "amount", purpose: "type", repayment: "=PI", lender: "", client: "gone", rate: "=7" };
+  const mapping = mapColumns(headers, saved);
+  assert.equal(mapping.balance, "amount");
+  assert.equal(mapping.purpose, "type");
+  assert.equal(mapping.repayment, "=PI");
+  assert.equal(mapping.lender, ""); // left out on purpose
+  assert.equal(mapping.client, "borrower"); // the saved header is not in this file
+  assert.equal(mapping.rate, "rate"); // not a fill this field offers
+  assert.deepEqual(missingColumns(mapping), []);
+
+  const today = new Date(2026, 11, 15);
+  const [rec] = applyColumns(
+    [{ borrower: "A", bank: "Westpac", loan_amount: "1", rate: "7.1", maturity_date: "15/12/2046", type: "Investment", amount: "-400000" }],
+    mapping,
+    { today },
+  );
+  assert.deepEqual(rec, {
+    client: "A", balance: "-400000", rate: "7.1", loan_end: "15/12/2046", purpose: "Investment", repayment: "PI", years_left: "20",
+  });
+  const loan = toLoan(rec, BRANDS);
+  assert.equal(loan.error, undefined);
+  assert.equal(loan.balance, 400000);
+  assert.equal(loan.years, 20);
+  assert.equal(loan.lender, null);
+  assert.deepEqual(missingColumns(mapColumns(["client"])), ["Balance", "Interest rate (%)", "Years left", "Purpose", "Repayment type"]);
+  assert.equal(mapColumns(["years", "term"], { years_left: "=25" }).years_left, "=25");
+
+  // "Loan Type" is the purpose in one export and the rate type in another: look at the values.
+  const typed = ["loan_type", "interest_type"];
+  assert.equal(mapColumns(typed).purpose, "loan_type");
+  assert.equal(mapColumns(typed, {}, [{ loan_type: "Investment", interest_type: "Variable" }]).purpose, "loan_type");
+  const rateTypes = mapColumns(typed, {}, [{ loan_type: "Variable", interest_type: "Fixed" }, { loan_type: "Fixed", interest_type: "" }]);
+  assert.equal(rateTypes.purpose, "");
+  assert.equal(rateTypes.repayment, "");
+  assert.equal(mapColumns(typed, {}, [{ loan_type: "Variable", interest_type: "Interest Only" }]).repayment, "interest_type");
+});
+
+test("purpose, repayment, LVR and dates are read the way exports write them", () => {
+  assert.equal(readPurpose("Investment - Residential"), "INV");
+  assert.equal(readPurpose("Non Owner Occupied"), "INV");
+  assert.equal(readPurpose("Owner Occupied (PPOR)"), "OO");
+  assert.equal(readPurpose("Owner-Occupier"), "OO");
+  assert.equal(readPurpose("Variable"), null);
+  assert.equal(readRepayment("Principal & Interest"), "PI");
+  assert.equal(readRepayment("P and I"), "PI");
+  assert.equal(readRepayment("Interest Only (5 yrs)"), "IO");
+  assert.equal(readRepayment("IO"), "IO");
+  assert.equal(readRepayment("Fixed"), null);
+  const base = { lender: "Westpac", balance: "500000", rate: "7", years_left: "25", purpose: "OO", repayment: "PI" };
+  assert.equal(toLoan({ ...base, lvr: "0.74" }, BRANDS).lvr, 74);
+  assert.equal(toLoan({ ...base, lvr: "74%" }, BRANDS).lvr, 74);
+  const day = parseDate("2027-03-31");
+  assert.equal(parseDate("31 Mar 2027"), day);
+  assert.equal(parseDate("31-March-27"), day);
+  assert.equal(parseDate("2027-03-31T00:00:00.000Z"), day);
+  assert.equal(parseDate("31/03/2027 12:00 AM"), day);
+  assert.equal(parseDate("31 Foo 2027"), null);
 });

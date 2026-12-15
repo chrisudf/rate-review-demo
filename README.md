@@ -101,6 +101,26 @@ over the term. Lenders with no published fixed rates get no estimate.
 
 The sample book writes its dates relative to today (`{today+40d}`); a real CSV needs real dates.
 
+### Columns of a CRM export
+
+A book does not need the column names above. After a file loads, "Columns" shows which of its
+headers feeds each field, matched from a list of names CRM and aggregator exports use
+(`Client Name`, `Current Lender`, `Current Balance`, `Interest Rate`, `Loan Purpose`,
+`Repayment Type`, `Fixed Rate Expiry Date`, `Settlement Date` and so on; the list is
+`BOOK_FIELDS` in `site/compare.mjs`). Any choice can be changed, and is remembered in the
+browser for files with the same headers. A needed field with no column is named in red.
+
+- No years-left column: months left or the loan's end date is used instead.
+- No LVR column: balance over property value is used.
+- No purpose, repayment or years-left column: one value can be set for every row
+  ("All owner occupied", "Assume 25 years for every loan").
+- Values are read loosely: `$612,000.00`, `6.99%`, an LVR of `0.74`, a balance shown as a
+  negative, `Investment - Residential`, `Interest Only (5 yrs)`, dates as `31 Mar 2027` or
+  with a time of day.
+
+The list of names was written without sample exports from the CRMs brokers use, so expect to
+set a column or two by hand the first time, and add the names to `BOOK_FIELDS`.
+
 ### Clawback window
 
 Lenders can take back the upfront commission when a loan is refinanced away soon after it
