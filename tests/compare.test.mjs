@@ -24,7 +24,6 @@ import {
   dayOf,
   estimateBreakCost,
   estimateRevertRate,
-  exportReferences,
   referencesToCsv,
   csvCell,
   feeKey,
@@ -51,7 +50,6 @@ import {
   REFERENCE_STALE_DAYS,
   referenceAge,
   referenceFor,
-  referenceProblems,
   repayText,
   resolveLender,
   rollRate,
@@ -1354,7 +1352,7 @@ test("the shared reference rates stand in where the user's own table has none", 
   assert.match(dated.note, /rolls to 7\.30% \(contract: 8\.50% less 1\.20, shared reference rate of 2026-11-01, 75 days old: check it is current\)/);
 });
 
-test("a hand-written reference rate table is cleaned, and its faults are named", () => {
+test("a reference rate table is cleaned of what cannot be used", () => {
   const written = {
     Westpac: { OO_PI: 8.77, INV_IO: 9.6, updated: "2026-12-15", source: "https://example.com/rates" },
     "As text": { OO_PI: "8.77", updated: "2026-12-15" },
@@ -1371,24 +1369,6 @@ test("a hand-written reference rate table is cleaned, and its faults are named",
     Undated: { OO_IO: 9.2, updated: null },
   });
   for (const junk of [null, undefined, "x", 3, []]) assert.deepEqual(cleanReferences(junk), {});
-  assert.deepEqual(referenceProblems({ Westpac: written.Westpac }), []);
-  assert.deepEqual(referenceProblems(written), [
-    "As text: OO_PI is not a percentage such as 8.77",
-    "As fraction: OO_PI is not a percentage such as 8.77",
-    "As fraction: updated is not a date such as 2026-12-15",
-    "Extra: unknown key note",
-    "Extra: source is not a web address",
-    "Empty: no rate",
-    'Undated: no "updated" date',
-    "Listed: not an object",
-  ]);
-  assert.deepEqual(referenceProblems([]), ['"lenders" is not an object']);
-});
-
-test("site/data/reference-rates.json is a table the page can read", () => {
-  const file = JSON.parse(readFileSync(new URL("../site/data/reference-rates.json", import.meta.url), "utf8"));
-  assert.deepEqual(referenceProblems(file.lenders), []);
-  assert.deepEqual(cleanReferences(file.lenders), file.lenders);
 });
 
 test("an old reference rate is still used, and flagged", () => {
@@ -1417,46 +1397,6 @@ test("an old reference rate is still used, and flagged", () => {
   assert.equal(scanBook([margin], rows, ["Westpac"], { today, references: table("2026-10-01") })[0].revert.low, 7.57);
   // A reference rate written on the row has no date to go stale.
   assert.doesNotMatch(note({ references: table("2026-10-01") }, { ...margin, revert_rate: "8.77 less 1.20" }), /check it is current/);
-});
-
-test("the reference rate table can be exported and read back", () => {
-  const own = {
-    Westpac: { OO_PI: 8.77, INV_IO: 9.6, updated: "2026-12-15" },
-    "NATIONAL AUSTRALIA BANK": { OO_PI: 8.5, updated: null },
-  };
-  const text = exportReferences(own);
-  assert.ok(text.endsWith("}\n"));
-  const file = JSON.parse(text);
-  assert.deepEqual(file.lenders, own);
-  assert.match(file.about, /reference-rates\.json/);
-  assert.deepEqual(importReferences(text, BRANDS), { table: own, unknown: [], dropped: [] });
-  assert.deepEqual(JSON.parse(exportReferences({})).lenders, {});
-
-  // Written by hand: names as typed, a lender the data does not have, an entry with nothing usable.
-  const written = JSON.stringify({
-    lenders: {
-      NAB: { OO_PI: 8.5, updated: "2026-12-01" },
-      "Commonwealth Bank": { INV_PI: 9.1, updated: "2026-12-01", source: "https://example.com/cba" },
-      "Some Credit Union": { OO_PI: 8.2, updated: "2026-12-01" },
-      Westpac: { OO_PI: "8.77" },
-    },
-  });
-  assert.deepEqual(importReferences(written, BRANDS), {
-    table: {
-      "NATIONAL AUSTRALIA BANK": { OO_PI: 8.5, updated: "2026-12-01" },
-      CommBank: { INV_PI: 9.1, updated: "2026-12-01", source: "https://example.com/cba" },
-    },
-    unknown: ["Some Credit Union"],
-    dropped: ["Westpac"],
-  });
-  // A bare table, without the "lenders" wrapper.
-  assert.deepEqual(importReferences('{"ANZ": {"OO_IO": 9.3, "updated": "2026-12-01"}}', BRANDS).table, { ANZ: { OO_IO: 9.3, updated: "2026-12-01" } });
-  assert.deepEqual(importReferences("[]", BRANDS), { table: {}, unknown: [], dropped: [] });
-  assert.deepEqual(importReferences('{"lenders": null}', BRANDS), { table: {}, unknown: [], dropped: [] });
-  // Text that is neither JSON nor a reference rates CSV.
-  assert.throws(() => importReferences("not a file", BRANDS), SyntaxError);
-  assert.throws(() => importReferences("client,lender,balance\nA,NAB,500000", BRANDS), SyntaxError);
-  assert.throws(() => importReferences("", BRANDS), SyntaxError);
 });
 
 test("a lender moving its variable rates after an entry was made flags the entry", () => {
@@ -1527,7 +1467,7 @@ test("lenders that moved lately are listed, newest first", () => {
   assert.deepEqual(recentMoves([], today), []);
 });
 
-test("the reference rate table can be exported as CSV and read back", () => {
+test("the reference rate table can be exported and read back", () => {
   const own = {
     Westpac: { OO_PI: 8.77, INV_IO: 9.6, updated: "2026-12-15", source: "https://example.com/rates?a=1,b=2" },
     ANZ: { OO_IO: 9.3, updated: null },
@@ -1566,6 +1506,12 @@ test("the reference rate table can be exported as CSV and read back", () => {
   // A fraction is not a percentage, and a file with no rate column is not a reference rates file.
   assert.deepEqual(importReferences("lender,OO_PI\nNAB,0.085", BRANDS), { table: {}, unknown: [], dropped: ["NAB"] });
   assert.throws(() => importReferences("lender,updated\nNAB,2026-12-15", BRANDS), SyntaxError);
+  // Nor is a client book, text that is no table, or the JSON file the table used to be kept in.
+  assert.throws(() => importReferences("client,lender,balance\nA,NAB,500000", BRANDS), SyntaxError);
+  assert.throws(() => importReferences("not a file", BRANDS), SyntaxError);
+  assert.throws(() => importReferences("", BRANDS), SyntaxError);
+  assert.throws(() => importReferences('{"lenders": {"Westpac": {"OO_PI": 8.77, "updated": "2026-12-15"}}}', BRANDS), SyntaxError);
+  assert.throws(() => importReferences(JSON.stringify({ lenders: { Westpac: { OO_PI: 8.77 } } }, null, 2), BRANDS), SyntaxError);
 
   assert.equal(csvCell("a,b"), '"a,b"');
   assert.equal(csvCell('say "hi"'), '"say ""hi"""');
@@ -1619,34 +1565,36 @@ test("a hand-written reference rates CSV has its faults named", () => {
   assert.deepEqual(csvHeader('"Years Left",LVR %\n1,2'), ["years_left", "lvr"]);
 });
 
-test("the shared table is put together from the JSON file and the CSV file", () => {
-  const json = { Westpac: { OO_PI: 8.77, updated: "2026-12-15" }, ANZ: { OO_PI: 8.6, updated: "2026-12-01" } };
+test("the shared table is read from the CSV file", () => {
   const head = "lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source\n";
-  // Either file alone, or neither.
-  assert.deepEqual(sharedReferences(json, null, BRANDS), json);
-  assert.deepEqual(sharedReferences(json, head, BRANDS), json);
-  assert.deepEqual(sharedReferences(undefined, undefined, BRANDS), {});
-  assert.deepEqual(sharedReferences(null, "not a table", BRANDS), {});
-  assert.deepEqual(sharedReferences(null, `${head}NAB,8.5,,,,15/12/2026,https://example.com/nab\n`, BRANDS), {
+  // The file as it ships, a missing file, a broken one, and the JSON the table used to be kept in.
+  assert.deepEqual(sharedReferences(head, BRANDS), {});
+  assert.deepEqual(sharedReferences(null, BRANDS), {});
+  assert.deepEqual(sharedReferences(undefined, BRANDS), {});
+  assert.deepEqual(sharedReferences("not a table", BRANDS), {});
+  assert.deepEqual(sharedReferences('{"lenders": {"Westpac": {"OO_PI": 8.77, "updated": "2026-12-15"}}}', BRANDS), {});
+  // A lender may be named as in a client book.
+  assert.deepEqual(sharedReferences(`${head}NAB,8.5,,,,15/12/2026,https://example.com/nab\n`, BRANDS), {
     "NATIONAL AUSTRALIA BANK": { OO_PI: 8.5, updated: "2026-12-15", source: "https://example.com/nab" },
   });
   // A name the data does not have is kept as typed, for the page to say so.
-  assert.deepEqual(Object.keys(sharedReferences(null, `${head}Some Credit Union,8.2,,,,2026-12-15,\n`, BRANDS)), ["Some Credit Union"]);
+  assert.deepEqual(Object.keys(sharedReferences(`${head}Some Credit Union,8.2,,,,2026-12-15,\n`, BRANDS)), ["Some Credit Union"]);
 
-  // A lender in both: the later date wins, and the CSV on a tie or with no dates.
-  const both = sharedReferences(json, `${head}Westpac,8.52,,,,2026-12-22,\nANZ,8.9,,,,2026-11-01,\nCommBank,8.8,,,,2026-12-15,\n`, BRANDS);
-  assert.deepEqual(both, {
+  const shared = sharedReferences(`${head}Westpac,8.52,,,,2026-12-22,\nANZ,8.6,,,,2026-12-01,\nCommBank,8.8,,,,,\nn/a,,,,,2026-12-01,\n`, BRANDS);
+  assert.deepEqual(shared, {
     Westpac: { OO_PI: 8.52, updated: "2026-12-22" },
     ANZ: { OO_PI: 8.6, updated: "2026-12-01" },
-    CommBank: { OO_PI: 8.8, updated: "2026-12-15" },
+    CommBank: { OO_PI: 8.8, updated: null },
   });
-  assert.equal(sharedReferences(json, `${head}Westpac,8.52,,,,2026-12-15,\n`, BRANDS).Westpac.OO_PI, 8.52);
-  assert.equal(sharedReferences({ Westpac: { OO_PI: 8.77 } }, `${head}Westpac,8.52,,,,,\n`, BRANDS).Westpac.OO_PI, 8.52);
-  assert.equal(sharedReferences(json, `${head}Westpac,8.52,,,,,\n`, BRANDS).Westpac.OO_PI, 8.77); // dated beats undated
+  // A lender written under two names: the later date wins, the lower line when they are the same.
+  const twice = (first, second) => sharedReferences(`${head}NAB,8.5,,,,${first},\nNational Australia Bank,8.4,,,,${second},\n`, BRANDS);
+  assert.deepEqual(twice("2026-12-01", "2026-12-15"), { "NATIONAL AUSTRALIA BANK": { OO_PI: 8.4, updated: "2026-12-15" } });
+  assert.deepEqual(twice("2026-12-15", "2026-12-01"), { "NATIONAL AUSTRALIA BANK": { OO_PI: 8.5, updated: "2026-12-15" } });
+  assert.equal(twice("2026-12-15", "2026-12-15")["NATIONAL AUSTRALIA BANK"].OO_PI, 8.4);
+  assert.equal(twice("2026-12-15", "")["NATIONAL AUSTRALIA BANK"].OO_PI, 8.5); // dated beats undated
 
-  // It is used like the JSON file's table.
   const loan = { lender: "Westpac", purpose: "OO", repayment: "PI" };
-  assert.deepEqual(referenceFor({}, loan, both), { rate: 8.52, updated: "2026-12-22", shared: true });
+  assert.deepEqual(referenceFor({}, loan, shared), { rate: 8.52, updated: "2026-12-22", shared: true });
 });
 
 test("shared entries made before a move are listed for the notification", () => {
@@ -1671,7 +1619,7 @@ test("shared entries made before a move are listed for the notification", () => 
   assert.deepEqual(sharedToCheck(undefined, shared), []);
   assert.deepEqual(sharedToCheck(moves, null), []);
 
-  // The script reads a folder like site/data, with either shared file, both or neither.
+  // The script reads a folder like site/data, with the shared file or without it.
   const script = fileURLToPath(new URL("../tools/shared-to-check.mjs", import.meta.url));
   const run = (folder) => JSON.parse(execFileSync(process.execPath, [script, folder], { encoding: "utf8" }));
   const folder = mkdtempSync(join(tmpdir(), "rate-review-"));
@@ -1680,15 +1628,18 @@ test("shared entries made before a move are listed for the notification", () => 
     const nab = { on: "2026-12-22", since: "2026-12-15", INV_IO: 0.1 };
     writeFileSync(join(folder, "rates.json"), JSON.stringify({ rows, moves: { ...moves, "NATIONAL AUSTRALIA BANK": [nab] } }));
     assert.deepEqual(run(folder), []);
-    writeFileSync(join(folder, "reference-rates.json"), JSON.stringify({ lenders: { Westpac: shared.Westpac } }));
-    // In the CSV the lender is named as in a client book.
-    writeFileSync(join(folder, "reference-rates.csv"), "lender,OO_PI,INV_IO,updated\nNAB,8.5,9.45,1/12/2026\nANZ,8.6,,22/12/2026\n");
+    // In the file a lender may be named as in a client book.
+    const csv = "lender,OO_PI,INV_IO,updated,source\nNAB,8.5,9.45,1/12/2026,\nANZ,8.6,,22/12/2026,\nWestpac,8.77,9.6,2026-12-01,https://example.com/w\n";
+    writeFileSync(join(folder, "reference-rates.csv"), csv);
     assert.deepEqual(run(folder), [
       { brand: "NATIONAL AUSTRALIA BANK", updated: "2026-12-01", kinds: [{ kind: "INV_IO", change: 0.1, on: "2026-12-22", count: 1, rate: 9.45 }] },
       { brand: "Westpac", updated: "2026-12-01", source: "https://example.com/w", kinds: [{ kind: "OO_PI", change: -0.25, on: "2026-12-22", count: 1, rate: 8.77 }] },
     ]);
-    writeFileSync(join(folder, "reference-rates.json"), "not json");
-    assert.deepEqual(run(folder).map((entry) => entry.brand), ["NATIONAL AUSTRALIA BANK"]);
+    // A JSON file left behind from before is not read: its ANZ entry would be listed if it were.
+    writeFileSync(join(folder, "reference-rates.json"), JSON.stringify({ lenders: { ANZ: { OO_PI: 8.6, updated: "2026-12-01" } } }));
+    assert.deepEqual(run(folder).map((entry) => entry.brand), ["NATIONAL AUSTRALIA BANK", "Westpac"]);
+    writeFileSync(join(folder, "reference-rates.csv"), "not a table");
+    assert.deepEqual(run(folder), []);
   } finally {
     rmSync(folder, { recursive: true });
   }

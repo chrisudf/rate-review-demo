@@ -12,7 +12,6 @@ import {
   contractRevert,
   dayOf,
   displayName,
-  exportReferences,
   referencesToCsv,
   csvCell,
   feeKey,
@@ -55,7 +54,7 @@ const PANEL_KEY = "rate-review.panel";
 // Lenders' reference rates as the user entered them: {brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated}}.
 let REFERENCES = {};
 const REFERENCES_KEY = "rate-review.references";
-// The same table as kept in the repository (data/reference-rates.json), for everyone who opens the site.
+// The same table as kept in the repository (data/reference-rates.csv), for everyone who opens the site.
 let SHARED_REFERENCES = {};
 
 function el(tag, props = {}, ...children) {
@@ -616,20 +615,16 @@ function loadReferences() {
 }
 
 /**
- * The table that comes with the site, kept as JSON, as CSV, or both (see sharedReferences).
- * A site without the files, or with broken ones, has none.
+ * The table that comes with the site, kept as a CSV (see sharedReferences).
+ * A site without the file, or with a broken one, has none.
  */
 async function loadSharedReferences() {
-  const read = async (name, as) => {
-    try {
-      const res = await fetch(`data/${name}`, { cache: "no-cache" });
-      return res.ok ? await res[as]() : null;
-    } catch {
-      return null;
-    }
-  };
-  const [json, csv] = await Promise.all([read("reference-rates.json", "json"), read("reference-rates.csv", "text")]);
-  return sharedReferences(json?.lenders, csv, BRANDS);
+  try {
+    const res = await fetch("data/reference-rates.csv", { cache: "no-cache" });
+    return sharedReferences(res.ok ? await res.text() : null, BRANDS);
+  } catch {
+    return {};
+  }
 }
 
 function saveReferences() {
@@ -661,7 +656,6 @@ function renderReferences() {
     `Reference rates: ${entered}${shared.length ? `, ${shared.length} from the shared file` : ""}${old ? `, ${old} to check` : ""}`;
   $("#references-table").hidden = !brands.length && !shared.length;
   $("#reference-export").disabled = !brands.length;
-  $("#reference-export-csv").disabled = !brands.length;
   const line = (brand, entry, last) =>
     el(
       "tr",
@@ -750,10 +744,8 @@ function wireReferences() {
   const status = (text) => {
     $("#reference-status").textContent = text;
   };
-  // The user's own entries, in the shared file's shape: for another computer, or for the repository.
-  $("#reference-export").addEventListener("click", () => download("reference-rates.json", exportReferences(REFERENCES), "application/json"));
-  // The same entries as a spreadsheet would want them; "Import a file" reads either.
-  $("#reference-export-csv").addEventListener("click", () => download("reference-rates.csv", referencesToCsv(REFERENCES), "text/csv"));
+  // The user's own entries, as the shared file is kept: for a spreadsheet, another computer, or the repository.
+  $("#reference-export").addEventListener("click", () => download("reference-rates.csv", referencesToCsv(REFERENCES), "text/csv"));
   $("#reference-import").addEventListener("change", async (e) => {
     const file = e.target.files[0];
     e.target.value = ""; // so choosing the same file again reads it again
@@ -762,7 +754,7 @@ function wireReferences() {
     try {
       read = importReferences(await file.text(), BRANDS);
     } catch {
-      status(`${file.name} could not be read: it is not a reference rates file.`);
+      status(`${file.name} could not be read: it is not a reference rates CSV (a lender column and a rate column).`);
       return;
     }
     // A lender in the file replaces the same lender here; the others stay.

@@ -134,7 +134,7 @@ def message(
     lines += [
         "",
         "Changes are in percentage points. "
-        'A reference rate entered before the move, in a browser or in the shared files, is now marked "check" on the page'
+        'A reference rate entered before the move, in a browser or in the shared file, is now marked "check" on the page'
         + (f": {site}" if site else "."),
     ]
     lines += shared_lines(found, shared)

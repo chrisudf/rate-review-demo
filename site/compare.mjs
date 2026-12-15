@@ -652,7 +652,7 @@ const referenceRate = (v) => typeof v === "number" && v >= MIN_RATE_PCT && v < 2
  * A table of reference rates with everything unusable dropped: rates that are not
  * percentages, lenders left with no rate, dates that are not "YYYY-MM-DD" (kept as null).
  * The shape is {brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated, source?}}; it is what the
- * browser stores and what site/data/reference-rates.json holds under "lenders".
+ * browser stores and what the lines of site/data/reference-rates.csv are read into.
  */
 export function cleanReferences(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -666,15 +666,6 @@ export function cleanReferences(value) {
     out[brand] = kept;
   }
   return out;
-}
-
-/**
- * A table as the text of a file, in the shape of site/data/reference-rates.json: it can be
- * read back by importReferences on another computer, or put in the repository as that file.
- */
-export function exportReferences(table) {
-  const about = "Lenders' reference rates exported from Rate Review. Same shape as site/data/reference-rates.json.";
-  return `${JSON.stringify({ about, lenders: cleanReferences(table) }, null, 2)}\n`;
 }
 
 // The columns of a reference rates CSV, with the headers each may go by (as parseCsv spells
@@ -691,7 +682,8 @@ const REFERENCE_COLUMNS = {
 
 /**
  * A table as a CSV file, one lender a line, for a spreadsheet: the columns are lender,
- * OO_PI, OO_IO, INV_PI, INV_IO, updated and source. importReferences reads it back.
+ * OO_PI, OO_IO, INV_PI, INV_IO, updated and source. importReferences reads it back on
+ * another computer, and it can be put in the repository as site/data/reference-rates.csv.
  */
 export function referencesToCsv(table) {
   const cleaned = cleanReferences(table);
@@ -768,14 +760,13 @@ export function referenceCsvProblems(text) {
 }
 
 /**
- * The table that comes with the site, from its two files: `lenders` out of
- * site/data/reference-rates.json and the text of site/data/reference-rates.csv (either may
- * be missing). In the CSV a lender may be named as in a client book ("NAB"); a name that
- * matches no lender in `brandNames` is kept as typed. A lender in both files takes the
- * entry with the later `updated` day, the CSV's when they are the same or neither has one.
+ * The table that comes with the site: the text of site/data/reference-rates.csv, which may
+ * be missing. A lender may be named as in a client book ("NAB"); a name that matches no
+ * lender in `brandNames` is kept as typed. A lender written under two names takes the entry
+ * with the later `updated` day, the lower one in the file when they are the same.
  */
-export function sharedReferences(lenders, csvText, brandNames) {
-  const out = cleanReferences(lenders);
+export function sharedReferences(csvText, brandNames) {
+  const out = {};
   const typed = cleanReferences(typeof csvText === "string" ? referencesFromCsv(csvText) : null);
   for (const [name, entry] of Object.entries(typed)) {
     const brand = brandNames.includes(name) ? name : resolveLender(name, brandNames) || name;
@@ -786,23 +777,15 @@ export function sharedReferences(lenders, csvText, brandNames) {
 }
 
 /**
- * Read a file of reference rates: exportReferences's text, the shared file, a bare table, or
- * a CSV with a lender column and at least one rate column (see referencesToCsv).
+ * Read a file of reference rates: a CSV with a lender column and at least one rate column,
+ * as referencesToCsv writes it or as a spreadsheet saves it (see referencesFromCsv).
  * Returns {table, unknown, dropped}: lender names are resolved as they would be in a book
  * ("NAB", "Commonwealth Bank"), names that match no lender in `brandNames` go to `unknown`,
- * and entries with no usable rate to `dropped`. Throws on text that is neither.
+ * and entries with no usable rate to `dropped`. Throws a SyntaxError on any other text.
  */
 export function importReferences(text, brandNames) {
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    const lenders = referencesFromCsv(text);
-    if (!lenders) throw error;
-    parsed = { lenders };
-  }
-  const plain = (v) => v && typeof v === "object" && !Array.isArray(v);
-  const lenders = plain(parsed) && "lenders" in parsed ? parsed.lenders : parsed;
+  const lenders = referencesFromCsv(text);
+  if (!lenders) throw new SyntaxError("not a reference rates CSV");
   const cleaned = cleanReferences(lenders);
   const table = {};
   const unknown = [];
@@ -811,35 +794,8 @@ export function importReferences(text, brandNames) {
     if (brand) table[brand] = entry;
     else unknown.push(name);
   }
-  const dropped = plain(lenders) ? Object.keys(lenders).filter((name) => !(name in cleaned)) : [];
+  const dropped = Object.keys(lenders).filter((name) => !(name in cleaned));
   return { table, unknown, dropped };
-}
-
-/** What cleanReferences would drop from a hand-written table, one line each; empty when it is fine. */
-export function referenceProblems(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return ['"lenders" is not an object'];
-  const kinds = new Set(REFERENCE_KINDS.map(([kind]) => kind));
-  const problems = [];
-  for (const [brand, entry] of Object.entries(value)) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      problems.push(`${brand}: not an object`);
-      continue;
-    }
-    for (const [key, v] of Object.entries(entry)) {
-      if (kinds.has(key)) {
-        if (!referenceRate(v)) problems.push(`${brand}: ${key} is not a percentage such as 8.77`);
-      } else if (key === "updated") {
-        if (typeof v !== "string" || !ISO_DAY.test(v) || parseDate(v) == null) problems.push(`${brand}: updated is not a date such as 2026-12-15`);
-      } else if (key === "source") {
-        if (typeof v !== "string" || !/^https?:\/\//.test(v)) problems.push(`${brand}: source is not a web address`);
-      } else {
-        problems.push(`${brand}: unknown key ${key}`);
-      }
-    }
-    if (![...kinds].some((kind) => kind in entry)) problems.push(`${brand}: no rate`);
-    if (!("updated" in entry)) problems.push(`${brand}: no "updated" date`);
-  }
-  return problems;
 }
 
 /**

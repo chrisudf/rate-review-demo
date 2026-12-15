@@ -118,32 +118,16 @@ Lenders do not publish reference rates in the data, so the tool cannot look one 
 are two tables, and your own wins for the same lender and kind of loan:
 
 - yours, entered on the page and saved in the browser (`localStorage`), shared with no one;
-- the shared one in this repository, for everyone who opens the site. It is kept by hand, as
-  `site/data/reference-rates.json` or as `site/data/reference-rates.csv` (below), and ships
-  empty. A JSON entry looks like
+- the shared one in this repository, for everyone who opens the site. It is kept by hand as
+  `site/data/reference-rates.csv` (below) and ships with the header and no lender. A note
+  that used it says "shared reference rate of 2026-12-15".
 
-      "lenders": {
-        "Westpac": { "OO_PI": 8.77, "INV_IO": 9.60, "updated": "2026-12-15",
-                     "source": "https://www.example.com/rates" }
-      }
-
-  with the lender's name as it appears in `rates.json`, any of `OO_PI`, `OO_IO`, `INV_PI`,
-  `INV_IO` in percent, the day the rate was checked and, optionally, the page it came from.
-  The tests refuse a file with a rate that is not a percentage, a date that is not
-  `YYYY-MM-DD` or a key they do not know; the weekly refresh does not touch the file and
-  publishes it with the rest of `site/`. A note that used it says "shared reference rate of
-  2026-12-15".
-
-"Export my rates" downloads your own table as `reference-rates.json`, in the same shape as
-the shared file, and "Import a file" reads one back: on another computer, from a colleague,
+"Export my rates" downloads your own table as `reference-rates.csv` for a spreadsheet, one
+lender a line, and "Import a file" reads one back: on another computer, from a colleague,
 or the shared file itself. A lender in the file replaces the same lender in your table and
 the others stay; dates come across as they are, so an old entry is still flagged. Lender
 names are matched as in a client book ("NAB", "Commonwealth Bank"), and the page says which
-names it could not place. An exported file can be put in the repository as
-`site/data/reference-rates.json` to share it with everyone.
-
-"Export as CSV" downloads the same table as `reference-rates.csv` for a spreadsheet, one
-lender a line, and "Import a file" reads a CSV as well as the JSON file:
+names it could not place.
 
 ```
 lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source
@@ -151,22 +135,23 @@ Westpac,8.77,,,9.6,2026-12-15,https://www.westpac.com.au/...
 NAB,8.5,,,,15/12/2026,
 ```
 
-A CSV needs a lender column and at least one rate column; the rest are optional. Headers
-are read loosely ("Lender" or "Bank"; "OO_PI" or "Owner occ. P&I"; "updated", "entered" or
-"date"), a rate may carry a "%", and a date may be day first as a spreadsheet writes it. A
-row with no date comes in undated, and is flagged until it is saved again. A lender on
-several lines is put together.
+The columns are the lender, any of `OO_PI`, `OO_IO`, `INV_PI` and `INV_IO` in percent, the
+day the rate was checked and, optionally, the page it came from. A file needs a lender
+column and at least one rate column; the rest are optional. Headers are read loosely
+("Lender" or "Bank"; "OO_PI" or "Owner occ. P&I"; "updated", "entered" or "date"), a rate
+may carry a "%", and a date may be day first as a spreadsheet writes it. A row with no date
+comes in undated, and is flagged until it is saved again. A lender on several lines is put
+together.
 
-The shared table can be kept as a CSV too: `site/data/reference-rates.csv`, with the same
-columns, ships with the header and no lender. It is the file to keep if the rates live in a
-spreadsheet: "Export as CSV" writes it, and it can be edited on GitHub or saved over from
-Excel. Lender names may be written as in a client book ("NAB"); a name that matches no
-lender in the data is shown in the table as "(not in the data)". Use one file or the other.
-If a lender is in both, the entry with the later date is used, and the CSV's when the dates
-are the same. The tests hold the CSV to the same standard as the JSON file: every lender
-needs a rate that is a percentage and a date, a source must be a web address, and a column
-they do not know is refused.
- A reference rate moves with every rate change, so each entry
+The shared table is the same kind of file, `site/data/reference-rates.csv`: "Export my
+rates" writes it, and it can be edited on GitHub or saved over from Excel. Lender names may
+be written as in a client book ("NAB"); a name that matches no lender in the data is shown
+in the table as "(not in the data)". The tests are stricter with it than the page is with
+an import: every lender needs a rate that is a percentage and a date, a source must be a
+web address, and a column they do not know is refused. The weekly refresh does not touch the
+file and publishes it with the rest of `site/`.
+
+A reference rate moves with every rate change, so each entry
 carries the day it was entered and the note repeats it ("reference rate listed
 2026-12-15"). An entry more than 60 days old, or with no date, is still used but flagged:
 "check" beside it in the table, a count in the section's heading, and "106 days old: check
