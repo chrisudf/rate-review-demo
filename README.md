@@ -439,7 +439,7 @@ weeks have gone by.
 
 The report is in the run's summary on the Actions tab every week and under the issue's
 table when an issue is opened. The changed table is committed with the rates (or alone, as
-"data: reference rates read again", in a week when no rate changed). The step is allowed
+"data: reference rates read again", in a week when the CDR data did not change). The step is allowed
 to fail. To see what it would do without changing the file:
 
 ```

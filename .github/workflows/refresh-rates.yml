@@ -61,15 +61,17 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Did any rate change?
+      - name: Did the data change?
         id: diff
         run: |
           python - "$RUNNER_TEMP/previous.json" <<'EOF'
           import json, os, sys
-          old = json.load(open(sys.argv[1], encoding="utf-8"))["rows"]
-          new = json.load(open("site/data/rates.json", encoding="utf-8"))["rows"]
-          same = old == new
-          print("rates unchanged since last week" if same else "rates changed")
+          sys.path.insert(0, os.getcwd())
+          from rates.check import same_data
+          old = json.load(open(sys.argv[1], encoding="utf-8"))
+          new = json.load(open("site/data/rates.json", encoding="utf-8"))
+          same = same_data(new, old)
+          print("data unchanged since last week" if same else "data changed")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"changed={'false' if same else 'true'}\n")
           EOF
