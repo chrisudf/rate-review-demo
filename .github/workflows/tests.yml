@@ -1,0 +1,31 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Python tests
+        run: python -m unittest discover -s tests -t . -v
+      - name: JavaScript tests
+        run: node --test tests/compare.test.mjs
+      - name: Data file is valid
+        run: |
+          python - <<'EOF'
+          import json
+          d = json.load(open("site/data/rates.json", encoding="utf-8"))
+          assert d["rows"], "no rate rows"
+          assert {"brand", "rate", "type", "purpose", "repayment"} <= set(d["rows"][0])
+          print(len(d["rows"]), "rows")
+          EOF
