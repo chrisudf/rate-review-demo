@@ -47,6 +47,19 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .good { color: var(--accent); font-weight: 600; }
 .muted { color: var(--muted); font-size: 0.9rem; }
 
+h2 { font-size: 1.05rem; margin: 26px 0 8px; }
+.combo { position: relative; max-width: 420px; }
+.combo input { width: 100%; }
+#lender-options {
+  position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px;
+  list-style: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12); max-height: 320px; overflow-y: auto;
+}
+#lender-options li { padding: 8px 10px; border-radius: 5px; cursor: pointer; }
+#lender-options li[aria-selected="true"], #lender-options li:hover { background: var(--accent-soft); }
+#lender-options li.empty { cursor: default; color: var(--muted); background: none; }
+#lender-options .hint { color: var(--muted); font-size: 0.8rem; margin-left: 8px; }
+
 .table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }

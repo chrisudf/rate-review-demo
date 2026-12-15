@@ -1,4 +1,13 @@
-import { checkLoan, displayName, monthlyRepayment, parseCsv, scanBook } from "./compare.mjs";
+import {
+  checkLoan,
+  displayName,
+  lenderDeals,
+  monthlyRepayment,
+  parseCsv,
+  resolveLender,
+  scanBook,
+  suggestLenders,
+} from "./compare.mjs";
 
 const money = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
 const pct = (n) => (n == null ? "—" : `${n.toFixed(2)}%`);
@@ -96,6 +105,160 @@ function renderCheck() {
     );
     body.append(tr);
   }
+}
+
+// ---------- one lender ----------
+
+let ALL_LENDERS = []; // every brand in the register, including those without home-loan rates
+let picked = null;
+
+const termLabel = (months) => (months % 12 === 0 ? `Fixed ${months / 12} yr` : `Fixed ${months} mths`);
+
+function whyNoRates(brand) {
+  const info = DATA.brands.find((b) => b.name === brand);
+  return info?.error ? "could not be reached at the last update" : "publishes no comparable home-loan rates in this data";
+}
+
+function renderLender() {
+  const summary = $("#lender-summary");
+  const table = $("#lender-table");
+  const body = $("#lender-deals tbody");
+  body.replaceChildren();
+  table.hidden = true;
+  if (!picked) return summary.replaceChildren();
+  const name = displayName(picked);
+  if (!BRANDS.includes(picked)) return summary.replaceChildren(el("p", {}, `${name} ${whyNoRates(picked)}.`));
+  const loan = readLoan();
+  if (![loan.balance, loan.years, loan.lvr].every((n) => n > 0)) {
+    return summary.replaceChildren(el("p", {}, "Fill in balance, years and LVR."));
+  }
+
+  const { variable, fixed } = lenderDeals(DATA.rows, loan, picked);
+  if (!variable.length && !fixed.length) {
+    return summary.replaceChildren(el("p", {}, `${name} publishes no rate that matches this loan.`));
+  }
+  const parts = [];
+  const best = variable[0];
+  if (best) {
+    parts.push(
+      el("p", { class: "headline" }, `Best variable rate at ${name}: `, el("strong", {}, pct(best.rate)), ` (${best.product})`),
+    );
+    const market = checkLoan(DATA.rows, loan, { limit: 1 }).best.row;
+    const above = best.rate - market.rate;
+    parts.push(
+      el(
+        "p",
+        { class: "muted" },
+        above < 0.005
+          ? "That is the lowest matching variable rate of any lender here."
+          : `${pct(above)} above the lowest matching rate, ${pct(market.rate)} at ${displayName(market.brand)}.`,
+      ),
+    );
+  } else {
+    parts.push(el("p", {}, `${name} publishes no variable rate that matches this loan; fixed rates are below.`));
+  }
+  if (fixed.length) {
+    const low = fixed.reduce((a, b) => (b.rate < a.rate ? b : a));
+    parts.push(el("p", {}, `Lowest fixed rate: ${pct(low.rate)}, ${termLabel(low.fixedMonths).toLowerCase()} (${low.product}).`));
+  }
+  summary.replaceChildren(...parts);
+
+  const now = loan.rate > 0 ? monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment) : null;
+  for (const row of [...variable, ...fixed]) {
+    const pay = monthlyRepayment(loan.balance, row.rate, loan.years, loan.repayment);
+    const saving = now == null ? 0 : now - pay;
+    body.append(
+      el(
+        "tr",
+        { class: row === best ? "own" : null },
+        el("td", {}, row.type === "FIXED" ? termLabel(row.fixedMonths) : "Variable"),
+        el("td", {}, productCell(row)),
+        el("td", { class: "num" }, pct(row.rate)),
+        el("td", { class: "num" }, pct(row.comparisonRate)),
+        el("td", { class: "num" }, money.format(pay)),
+        el("td", { class: `num ${saving > 0 ? "save" : ""}` }, saving > 0 ? money.format(saving) : "—"),
+      ),
+    );
+  }
+  table.hidden = false;
+}
+
+function wireLenderSearch() {
+  const input = $("#lender-search");
+  const list = $("#lender-options");
+  let options = [];
+  let active = -1;
+
+  const close = () => {
+    list.hidden = true;
+    active = -1;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  };
+  const highlight = (i) => {
+    active = i;
+    [...list.children].forEach((li, n) => li.setAttribute("aria-selected", String(n === i)));
+    input.setAttribute("aria-activedescendant", `lender-option-${i}`);
+    list.children[i].scrollIntoView({ block: "nearest" });
+  };
+  const pick = (brand) => {
+    picked = brand;
+    input.value = displayName(brand);
+    close();
+    renderLender();
+  };
+  const open = () => {
+    options = suggestLenders(input.value, ALL_LENDERS);
+    active = -1;
+    input.removeAttribute("aria-activedescendant");
+    if (!input.value.trim()) return close();
+    list.replaceChildren(
+      ...options.map((brand, i) => {
+        const li = el(
+          "li",
+          { role: "option", id: `lender-option-${i}`, "aria-selected": "false" },
+          displayName(brand),
+          BRANDS.includes(brand) ? "" : el("span", { class: "hint" }, "no rates"),
+        );
+        // mousedown would blur the input and close the list before the click lands.
+        li.addEventListener("mousedown", (e) => e.preventDefault());
+        li.addEventListener("click", () => pick(brand));
+        return li;
+      }),
+    );
+    if (!options.length) list.append(el("li", { class: "empty", role: "option", "aria-disabled": "true" }, "No lender found"));
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  };
+
+  input.addEventListener("input", () => {
+    picked = null; // the old result no longer matches what is typed
+    renderLender();
+    open();
+  });
+  input.addEventListener("focus", () => {
+    input.select();
+    if (!picked) open();
+  });
+  input.addEventListener("blur", () => {
+    close();
+    const typed = picked ? null : resolveLender(input.value, ALL_LENDERS);
+    if (typed) pick(typed);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Escape") return close();
+    if (e.key === "Enter") {
+      if (!list.hidden && options.length) pick(options[Math.max(active, 0)]);
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    if (list.hidden) open();
+    if (list.hidden || !options.length) return;
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    highlight(active < 0 ? (step > 0 ? 0 : options.length - 1) : (active + step + options.length) % options.length);
+  });
 }
 
 // ---------- client book ----------
@@ -215,7 +378,16 @@ async function init() {
   const select = $("#lender-select");
   for (const b of BRANDS) select.append(el("option", { value: b }, displayName(b)));
 
-  $("#loan-form").addEventListener("input", renderCheck);
+  // Lenders with rates first, so an equal match never puts a card-only brand on top.
+  const withoutRates = DATA.brands.map((b) => b.name).filter((n) => !BRANDS.includes(n));
+  withoutRates.sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  ALL_LENDERS = [...BRANDS, ...withoutRates];
+  wireLenderSearch();
+
+  $("#loan-form").addEventListener("input", () => {
+    renderCheck();
+    renderLender();
+  });
   $("#tab-check").addEventListener("click", () => selectTab("check"));
   $("#tab-book").addEventListener("click", () => selectTab("book"));
   $("#book-file").addEventListener("change", async (e) => {

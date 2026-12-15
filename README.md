@@ -35,6 +35,12 @@ python -m rates.build --save-raw raw.json   # keep the raw product details too
 python -m rates.build --from-raw raw.json   # rebuild offline from a saved dump
 ```
 
+### Best deal at one lender
+
+On "Check one loan", type a lender (autocomplete knows names, CDR names and shorthand such as
+"cba") to see its cheapest variable products and its cheapest fixed rate per term for that loan.
+Lenders without usable data are still listed, marked "no rates", so a search explains the gap.
+
 ### Weekly refresh
 
 `.github/workflows/refresh-rates.yml` runs every Tuesday 06:00 Brisbane time (and on demand
