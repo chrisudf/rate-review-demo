@@ -726,6 +726,61 @@ export function staleText(updated, today = new Date(), limit = REFERENCE_STALE_D
 }
 
 /**
+ * What the data says a lender did to its variable rates after a table entry was made.
+ * `moves` is rates.json's {brand: [{on, since, OO_PI?, OO_IO?, INV_PI?, INV_IO?}]}: each
+ * weekly build records a lender whose variable rates all moved by the same amount since the
+ * build before, which is the sign of a reference rate change (the reference rate itself is
+ * not in the data). Returns {change, on, count} for the moves of `kind` ("OO_PI") recorded
+ * after `updated`: the net change in percentage points, the day of the last build that saw
+ * one, and how many there were. Null when there is none, or the entry has no date.
+ */
+export function movesSince(moves, brand, kind, updated) {
+  const day = typeof updated === "string" ? parseDate(updated) : null;
+  const list = Array.isArray(moves?.[brand]) ? moves[brand] : [];
+  if (day == null) return null;
+  const later = list.filter((m) => typeof m?.[kind] === "number" && m[kind] !== 0 && typeof m.on === "string" && parseDate(m.on) > day);
+  if (!later.length) return null;
+  const change = Math.round(later.reduce((sum, m) => sum + m[kind], 0) * 100) / 100;
+  return { change, on: later.map((m) => m.on).sort().at(-1), count: later.length };
+}
+
+/** "variable rates fell 0.25 by 2026-12-22" for a movesSince result. The data is weekly, hence "by". */
+export function movedText(moved) {
+  if (!moved.change) return `variable rates moved, last by ${moved.on}`;
+  return `variable rates ${moved.change < 0 ? "fell" : "rose"} ${Math.abs(moved.change).toFixed(2)} by ${moved.on}`;
+}
+
+/**
+ * The kinds of loan in a table entry whose lender moved its variable rates after the entry
+ * was made: [{kind, change, on, count}], in REFERENCE_KINDS order; empty when none did.
+ */
+export function entryMoves(moves, brand, entry) {
+  return REFERENCE_KINDS.flatMap(([kind]) => {
+    const moved = referenceRate(entry?.[kind]) ? movesSince(moves, brand, kind, entry.updated) : null;
+    return moved ? [{ kind, ...moved }] : [];
+  });
+}
+
+/**
+ * The moves recorded in the last `days` days, newest first, then by lender:
+ * [{brand, on, since, kinds: {OO_PI: -0.25, ...}}]. The lenders whose reference rates are
+ * worth looking up again, whether or not a table has them.
+ */
+export function recentMoves(moves, today = new Date(), days = 90) {
+  const now = dayOf(today);
+  const out = [];
+  for (const [brand, list] of Object.entries(moves && typeof moves === "object" ? moves : {})) {
+    for (const m of Array.isArray(list) ? list : []) {
+      const on = typeof m?.on === "string" ? parseDate(m.on) : null;
+      if (on == null || now - on > days || on > now) continue;
+      const kinds = Object.fromEntries(REFERENCE_KINDS.flatMap(([kind]) => (typeof m[kind] === "number" && m[kind] !== 0 ? [[kind, m[kind]]] : [])));
+      if (Object.keys(kinds).length) out.push({ brand, on: m.on, since: typeof m.since === "string" ? m.since : null, kinds });
+    }
+  }
+  return out.sort((a, b) => b.on.localeCompare(a.on) || a.brand.localeCompare(b.brand));
+}
+
+/**
  * A lender's reference rate for a loan: {rate, updated}, or null. It is looked up in the
  * user's own table first, then in `shared`, the table kept in the repository (the result
  * then has `shared: true`). Lenders do not publish these in the data. Each kind of loan has
@@ -1076,6 +1131,7 @@ export function scanBook(
     stayMonths = null,
     references = null,
     sharedReferences = null,
+    moves = null,
     minBreakGain = 500,
   } = {},
 ) {
@@ -1175,8 +1231,10 @@ export function scanBook(
           : revert.shared
             ? `, shared reference rate${day ? ` of ${day}` : ""}`
             : `, reference rate listed${day ? ` ${day}` : ""}`;
-        // A reference rate moves with every rate change: an old entry is used, and flagged.
-        const stale = revert.listed ? staleText(day || null, today) : "";
+        // A reference rate moves with every rate change: an entry is used, and flagged when
+        // the lender's variable rates have moved since it was made, or when it is old.
+        const moved = day ? movesSince(moves, loan.lender, `${loan.purpose}_${loan.repayment}`, day) : null;
+        const stale = !revert.listed ? "" : moved ? `the lender's ${movedText(moved)}: check it is current` : staleText(day || null, today);
         notes.push(`rolls to ${revert.low.toFixed(2)}% (contract${basis}${listed}${stale ? `, ${stale}` : ""})`);
       } else if (revert) {
         const range = revert.low === revert.high ? `${revert.low.toFixed(2)}%` : `${revert.low.toFixed(2)}–${revert.high.toFixed(2)}%`;

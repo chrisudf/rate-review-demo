@@ -28,6 +28,10 @@ import {
   scanBook,
   settleText,
   staleText,
+  movesSince,
+  movedText,
+  entryMoves,
+  recentMoves,
   suggestLenders,
   termLabel as termName,
   tierClosed,
@@ -190,6 +194,23 @@ function readLoan() {
 }
 
 /** The paragraphs about a loan still on a fixed rate: the break cost, the rate it rolls to, and whether leaving pays. */
+/**
+ * What to say about a reference rate taken from a table: the lender's variable rates moved
+ * after it was entered, or the entry is old. "" when it came from the row or is fresh.
+ */
+function referenceWarning(loan, revert) {
+  if (!revert.listed) return "";
+  const day = typeof revert.listed === "string" ? revert.listed : null;
+  const moved = day ? movesSince(DATA.moves, loan.lender, `${loan.purpose}_${loan.repayment}`, day) : null;
+  if (moved) {
+    const after = moved.change ? ` If the reference rate moved with them, the loan rolls to ${pct(revert.low + moved.change)}.` : "";
+    return ` ${displayName(loan.lender)}'s ${movedText({ ...moved, on: shortDate(moved.on) })}, after that reference rate was entered.${after} Check it and enter it again.`;
+  }
+  // A reference rate moves with every rate change: an old entry is used, and flagged.
+  const stale = staleText(day);
+  return stale ? ` That reference rate is ${stale.replace(/^no date/, "undated")}.` : "";
+}
+
 function fixedParts(loan, fixed) {
   const { breaking, revert, best, atLender } = fixed;
   const months = Math.round(fixed.monthsLeft);
@@ -247,12 +268,7 @@ function fixedParts(loan, fixed) {
                 : `, with the reference rate ${revert.shared ? "from the shared file" : "you entered"}${
                     typeof revert.listed === "string" ? `${revert.shared ? ", checked" : ""} on ${shortDate(revert.listed)}` : ""
                   }`
-            }).${
-              // A reference rate moves with every rate change: an old entry is used, and flagged.
-              revert.listed && staleText(typeof revert.listed === "string" ? revert.listed : null)
-                ? ` That reference rate is ${staleText(typeof revert.listed === "string" ? revert.listed : null).replace(/^no date/, "undated")}.`
-                : ""
-            }`
+            }).${referenceWarning(loan, revert)}`
           : `If nothing is done at the end of the term, the loan is estimated to roll to ${range} (read from ${lender}'s comparison rates).`,
         ask ? ` Asking for ${pct(atLender.row.rate)} at rollover instead is worth about ${money.format(ask.annual)}/year.` : "",
       ),
@@ -618,7 +634,17 @@ function renderReferences() {
   const brands = Object.keys(REFERENCES).sort(byName);
   const shared = Object.keys(SHARED_REFERENCES).sort(byName);
   const entered = brands.length ? `${brands.length} lender${brands.length === 1 ? "" : "s"} entered` : "none entered";
-  const old = [...brands.map((b) => REFERENCES[b]), ...shared.map((b) => SHARED_REFERENCES[b])].filter((entry) => staleText(entry.updated)).length;
+  // Why an entry should be looked at again: the lender's variable rates moved after it was
+  // made (the data shows that much), or it is old.
+  const flag = (brand, entry) => {
+    const moved = entryMoves(DATA.moves, brand, entry);
+    if (!moved.length) return staleText(entry.updated) ? `This rate is ${staleText(entry.updated).replace(/^no date/, "undated")}.` : "";
+    const words = (m) => movedText({ ...m, on: shortDate(m.on) });
+    const same = moved.every((m) => words(m) === words(moved[0]));
+    const what = same ? words(moved[0]) : moved.map((m) => `${kindLabel(m.kind)} ${words(m)}`).join("; ");
+    return `${displayName(brand)}'s ${what}, after this was entered: check it is current.`;
+  };
+  const old = [...brands.map((b) => [b, REFERENCES[b]]), ...shared.map((b) => [b, SHARED_REFERENCES[b]])].filter(([b, entry]) => flag(b, entry)).length;
   $("#references-count").textContent =
     `Reference rates: ${entered}${shared.length ? `, ${shared.length} from the shared file` : ""}${old ? `, ${old} to check` : ""}`;
   $("#references-table").hidden = !brands.length && !shared.length;
@@ -633,8 +659,8 @@ function renderReferences() {
         "td",
         {},
         entry.updated ? shortDate(entry.updated) : "—",
-        staleText(entry.updated) ? " " : "",
-        staleText(entry.updated) ? el("span", { class: "tag refi", title: `This rate is ${staleText(entry.updated).replace(/^no date/, "undated")}.` }, "check") : "",
+        flag(brand, entry) ? " " : "",
+        flag(brand, entry) ? el("span", { class: "tag refi", title: flag(brand, entry) }, "check") : "",
       ),
       el("td", {}, last),
     );
@@ -647,7 +673,31 @@ function renderReferences() {
   );
 }
 
+const kindLabel = (kind) => REFERENCE_KINDS.find(([k]) => k === kind)?.[1] ?? kind;
+
+/** Lenders that moved their variable rates together lately: whose reference rates to look up again. */
+function renderMoves() {
+  const recent = recentMoves(DATA.moves);
+  $("#reference-moves").hidden = !recent.length;
+  if (!recent.length) return;
+  const lenders = new Set(recent.map((m) => m.brand)).size;
+  $("#reference-moves-count").textContent = `${lenders} lender${lenders === 1 ? "" : "s"} moved variable rates in the last 90 days`;
+  const change = (v) => (v == null ? "—" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`);
+  $("#reference-moves-table tbody").replaceChildren(
+    ...recent.map((m) =>
+      el(
+        "tr",
+        {},
+        el("td", {}, displayName(m.brand)),
+        ...REFERENCE_KINDS.map(([kind]) => el("td", { class: "num" }, change(m.kinds[kind]))),
+        el("td", {}, m.since && m.since !== m.on ? `${shortDate(m.since)} to ${shortDate(m.on)}` : `by ${shortDate(m.on)}`),
+      ),
+    ),
+  );
+}
+
 function wireReferences() {
+  renderMoves();
   const select = $("#reference-lender");
   const brands = [...BRANDS].sort((a, b) => displayName(a).localeCompare(displayName(b)));
   select.append(...brands.map((brand) => el("option", { value: brand }, displayName(brand))));
@@ -749,6 +799,7 @@ function renderBook(records) {
     ...cashbackOptions(),
     references: REFERENCES,
     sharedReferences: SHARED_REFERENCES,
+    moves: DATA.moves,
     fixedWindowDays,
     clawbackMonths,
   });

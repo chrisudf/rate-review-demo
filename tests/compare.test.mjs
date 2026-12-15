@@ -47,6 +47,10 @@ import {
   scanBook,
   settleText,
   staleText,
+  movesSince,
+  movedText,
+  entryMoves,
+  recentMoves,
   suggestLenders,
   termLabel,
   tierClosed,
@@ -1438,4 +1442,72 @@ test("the reference rate table can be exported and read back", () => {
   assert.deepEqual(importReferences("[]", BRANDS), { table: {}, unknown: [], dropped: [] });
   assert.deepEqual(importReferences('{"lenders": null}', BRANDS), { table: {}, unknown: [], dropped: [] });
   assert.throws(() => importReferences("lender,OO_PI\nNAB,8.5", BRANDS), SyntaxError);
+});
+
+test("a lender moving its variable rates after an entry was made flags the entry", () => {
+  const moves = {
+    Westpac: [
+      { on: "2026-11-10", since: "2026-11-03", OO_PI: 0.25, OO_IO: 0.25, INV_PI: 0.25, INV_IO: 0.25 },
+      { on: "2026-12-22", since: "2026-12-15", OO_PI: -0.25, INV_PI: -0.25 },
+      { on: "2027-01-05", since: "2026-12-29", INV_PI: -0.1 },
+    ],
+    Broken: "x",
+  };
+  // Only moves seen after the entry's day count, and only for that kind of loan.
+  assert.deepEqual(movesSince(moves, "Westpac", "OO_PI", "2026-12-15"), { change: -0.25, on: "2026-12-22", count: 1 });
+  assert.deepEqual(movesSince(moves, "Westpac", "INV_PI", "2026-12-15"), { change: -0.35, on: "2027-01-05", count: 2 });
+  assert.equal(movesSince(moves, "Westpac", "OO_IO", "2026-12-15"), null);
+  assert.equal(movesSince(moves, "Westpac", "OO_PI", "2026-12-22"), null); // entered the day the data saw it
+  assert.deepEqual(movesSince(moves, "Westpac", "OO_PI", "2026-11-01"), { change: 0, on: "2026-12-22", count: 2 });
+  assert.equal(movesSince(moves, "Westpac", "OO_PI", null), null); // no date to compare with
+  assert.equal(movesSince(moves, "ANZ", "OO_PI", "2026-01-01"), null);
+  assert.equal(movesSince(moves, "Broken", "OO_PI", "2026-01-01"), null);
+  assert.equal(movesSince(null, "Westpac", "OO_PI", "2026-01-01"), null);
+
+  assert.equal(movedText({ change: -0.25, on: "2026-12-22" }), "variable rates fell 0.25 by 2026-12-22");
+  assert.equal(movedText({ change: 0.1, on: "2026-12-22" }), "variable rates rose 0.10 by 2026-12-22");
+  assert.equal(movedText({ change: 0, on: "2026-12-22" }), "variable rates moved, last by 2026-12-22");
+
+  // An entry is flagged for the kinds it holds.
+  assert.deepEqual(entryMoves(moves, "Westpac", { OO_PI: 8.77, OO_IO: 9.2, updated: "2026-12-15" }), [
+    { kind: "OO_PI", change: -0.25, on: "2026-12-22", count: 1 },
+  ]);
+  assert.deepEqual(entryMoves(moves, "Westpac", { OO_IO: 9.2, updated: "2026-12-15" }), []);
+  assert.deepEqual(entryMoves(moves, "Westpac", { OO_PI: 8.77, updated: null }), []);
+  assert.deepEqual(entryMoves(undefined, "Westpac", { OO_PI: 8.77, updated: "2026-12-15" }), []);
+
+  // In a scan the note says so, in place of the entry's age; the rate is used all the same.
+  const today = new Date(2027, 0, 15);
+  const rows = [row({ brand: "Westpac", productId: "v", rate: 6.5 })];
+  const margin = { client: "margin", lender: "Westpac", balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI", fixed_until: "2027-03-01", rate: "5.9", revert_rate: "SVR less 1.20%" };
+  const scan = (options) => scanBook([margin], rows, ["Westpac"], { today, moves, ...options })[0];
+  const table = (updated) => ({ Westpac: { OO_PI: 8.77, updated } });
+  const flagged = scan({ references: table("2026-12-15") });
+  assert.match(flagged.note, /reference rate listed 2026-12-15, the lender's variable rates fell 0\.25 by 2026-12-22: check it is current\)/);
+  assert.equal(flagged.revert.low, 7.57);
+  assert.match(scan({ sharedReferences: table("2026-10-01") }).note, /shared reference rate of 2026-10-01, the lender's variable rates moved, last by 2026-12-22: check it is current\)/);
+  // Entered after the move: nothing to say. Without the record, age is all there is to go on.
+  assert.match(scan({ references: table("2026-12-23") }).note, /reference rate listed 2026-12-23\)/);
+  assert.match(scan({ references: table("2026-10-01"), moves: null }).note, /106 days old: check it is current\)/);
+  // A reference rate written on the row is the user's own figure: it is not flagged.
+  const onRow = scanBook([{ ...margin, revert_rate: "8.77 less 1.20" }], rows, ["Westpac"], { today, moves })[0];
+  assert.doesNotMatch(onRow.note, /variable rates/);
+});
+
+test("lenders that moved lately are listed, newest first", () => {
+  const today = new Date(2027, 0, 15);
+  const moves = {
+    Westpac: [{ on: "2026-09-01", OO_PI: 0.25 }, { on: "2026-12-22", since: "2026-12-15", OO_PI: -0.25, INV_PI: -0.25 }],
+    ANZ: [{ on: "2026-12-22", since: "2026-12-15", OO_PI: -0.25, OO_IO: 0 }],
+    "Bank of Tomorrow": [{ on: "2027-02-01", OO_PI: 0.1 }],
+    CommBank: [{ on: "2027-01-12", since: "2027-01-05", INV_IO: 0.15 }, { on: "soon", OO_PI: 1 }, null],
+  };
+  assert.deepEqual(recentMoves(moves, today), [
+    { brand: "CommBank", on: "2027-01-12", since: "2027-01-05", kinds: { INV_IO: 0.15 } },
+    { brand: "ANZ", on: "2026-12-22", since: "2026-12-15", kinds: { OO_PI: -0.25 } },
+    { brand: "Westpac", on: "2026-12-22", since: "2026-12-15", kinds: { OO_PI: -0.25, INV_PI: -0.25 } },
+  ]);
+  assert.equal(recentMoves(moves, today, 200).length, 4);
+  assert.deepEqual(recentMoves(undefined, today), []);
+  assert.deepEqual(recentMoves([], today), []);
 });

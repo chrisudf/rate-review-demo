@@ -36,7 +36,10 @@ It compares a variable home-loan rate with every rate lenders publish through th
    one set-up fee of each kind (application or establishment, settlement, legal or documents)
    and the dearest yearly fee (package, service, account keeping). Fees that depend on what the
    borrower does (late payment, progress draws, rate lock, offset, valuation) are left out.
-4. `build.py` writes `site/data/rates.json`.
+4. `build.py` writes `site/data/rates.json`. It reads the file it is about to replace first:
+   `moves.py` compares the two for lenders that moved their variable rates together, and the
+   record of those moves is carried from one file to the next (see "Revert rate from the
+   contract").
 
 ```
 python -m rates.build                       # fetch every lender (about 3 minutes)
@@ -145,6 +148,37 @@ it is current" in the note. Sixty days is `REFERENCE_STALE_DAYS` in `site/compar
 Reserve Bank's board meets about every six weeks, so by then at least one rate decision has
 gone by. Saving the entry again, or changing `updated` in the shared file, clears the flag.
 Take the rate from the lender's most recent letter or its website.
+
+The data cannot say what a reference rate is, but it can say when one probably moved. When
+a lender changes its reference rate, every variable rate priced off it moves by the same
+amount, so each weekly build compares the lender's variable rates with the build before
+(`rates/moves.py`). Rates are matched by product, purpose, repayment type, LVR band and loan
+size; when more than half of the rates for a kind of loan moved by the same amount, that
+is recorded in `rates.json` under `moves`:
+
+```json
+"moves": { "Westpac": [{ "on": "2026-12-22", "since": "2026-12-15", "OO_PI": -0.25, "INV_PI": -0.25 }] }
+```
+
+`on` is the day of the build that saw the move and `since` the build before, so the move
+happened between the two. A kind of loan needs three matched rates to be judged on its own;
+with one or two it follows the lender as a whole, and only if its own rates moved by the
+same amount. One product repriced, or a new-customer discount changed, moves some rates and
+not the rest and is not recorded. Moves are kept for two years.
+
+The page uses the record in two places. A table entry made before a recorded move for its
+lender and kind of loan is flagged like an old one, and the note says why: "the lender's
+variable rates fell 0.25 by 2026-12-22: check it is current". On the one-loan page the
+sentence adds what the loan would roll to if the reference rate moved by the same amount;
+that figure is never used in a calculation. And under the table, "N lenders moved variable
+rates in the last 90 days" lists them, whether or not you have an entry for them: these are
+the reference rates worth looking up again. Entering the rate again clears the flag.
+
+This is a hint, not a reading of the reference rate. Published variable rates are the rates
+for new customers; a lender can move them all and leave its reference rate alone, or move
+the reference rate and absorb it in the discounts. A lender that was unreachable for a
+refresh is not compared that week or the next. The record starts empty and fills from the
+first refresh after this is merged.
 
 #### Break cost estimate
 
@@ -288,7 +322,8 @@ gap alone; a candidate whose first year is negative after fees gets a note sayin
 `.github/workflows/refresh-rates.yml` runs every Tuesday 06:00 Brisbane time (and on demand
 from the Actions tab). It runs the tests, fetches every lender, and runs `python -m rates.check`
 against last week's file: fewer than 70% of last week's rows or lenders, or implausible rates,
-fails the run and the old data stays online. On success it commits `site/data/rates.json` here
+fails the run and the old data stays online. The build also notes which lenders moved their
+variable rates together since last week's file. On success it commits `site/data/rates.json` here
 and copies `site/` to `chrisudf.github.io/rate-review/` using the `PAGES_DEPLOY_KEY` secret (a
 deploy key with write access to that repository only).
 
@@ -319,4 +354,6 @@ node --test tests/compare.test.mjs
   is taken off the saving only when an expected stay is entered. A data file built before fees were collected shows switching costs only.
 - Break costs are a rule-of-thumb estimate from published fixed rates, not a lender's quote.
   Revert rates are read out of comparison rates, not taken from the client's contract.
+- A lender's reference rate is never in the data. The record of lenders moving their variable
+  rates together says when to check one, not what it is.
 - Not credit assistance or advice.

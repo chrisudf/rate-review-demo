@@ -3,6 +3,10 @@
     python -m rates.build                       # fetch every bank, write site/data/rates.json
     python -m rates.build --save-raw raw.json   # also keep the raw product details
     python -m rates.build --from-raw raw.json   # rebuild offline from a saved dump
+
+The file being replaced is read first: comparing it with the new rates shows which lenders
+moved their variable rates together since (see rates/moves.py), and its record of earlier
+moves is carried into the new file.
 """
 
 from __future__ import annotations
@@ -14,13 +18,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cdr
+from .moves import merge_moves, rate_moves
 from .normalize import fee_key, has_offset, product_cashback, product_fees, product_rows
 
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "site" / "data" / "rates.json"
 
 
-def build(raw: list[dict], fetched_at: str) -> dict:
-    """raw = [{"brand": name, "error": str|None, "products": [product detail, ...]}, ...]"""
+def build(raw: list[dict], fetched_at: str, previous: dict | None = None) -> dict:
+    """raw = [{"brand": name, "error": str|None, "products": [product detail, ...]}, ...]
+
+    `previous` is the rates.json of the build before, when there is one: its rows are
+    compared with the new ones for lenders that moved their variable rates together, and
+    the result is added to its own record of earlier moves.
+    """
     rows, brands, fees, offset, cashback = [], [], {}, [], {}
     for entry in sorted(raw, key=lambda e: e["brand"].lower()):
         brand_rows = []
@@ -45,6 +55,14 @@ def build(raw: list[dict], fetched_at: str) -> dict:
                 "error": entry.get("error"),
             }
         )
+    since = previous.get("fetchedAt") if previous else None
+    since = since[:10] if isinstance(since, str) else None
+    moves = merge_moves(
+        previous.get("moves") if previous else None,
+        rate_moves(previous.get("rows") or [], rows) if previous else {},
+        fetched_at[:10],
+        since,
+    )
     return {
         "fetchedAt": fetched_at,
         "source": "Consumer Data Right public product reference data",
@@ -52,8 +70,18 @@ def build(raw: list[dict], fetched_at: str) -> dict:
         "fees": fees,
         "offset": sorted(set(offset)),
         "cashback": cashback,
+        "moves": moves,
         "rows": rows,
     }
+
+
+def read_previous(path: Path | None) -> dict | None:
+    """The rates.json of the build before, or None when there is none that can be read."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path else None
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("rows"), list) else None
 
 
 def fetch_raw() -> list[dict]:
@@ -68,7 +96,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--save-raw", type=Path)
     parser.add_argument("--from-raw", type=Path)
+    parser.add_argument(
+        "--previous",
+        type=Path,
+        help="the build before, to spot lenders that moved their variable rates (default: the --out file as it is now)",
+    )
     args = parser.parse_args(argv)
+    previous = read_previous(args.previous or args.out)
 
     if args.from_raw:
         raw = json.loads(args.from_raw.read_text(encoding="utf-8"))
@@ -79,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.save_raw:
             args.save_raw.write_text(json.dumps(raw), encoding="utf-8")
 
-    data = build(raw, fetched_at.isoformat(timespec="seconds"))
+    data = build(raw, fetched_at.isoformat(timespec="seconds"), previous)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
 
@@ -88,6 +122,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{len(data['rows'])} rate rows from {with_rows} brands -> {args.out}", file=sys.stderr)
     if failed:
         print(f"unreachable ({len(failed)}): {', '.join(failed)}", file=sys.stderr)
+    today = data["fetchedAt"][:10]
+    moved = sorted(brand for brand, entries in data["moves"].items() if entries[-1]["on"] == today)
+    if previous is None:
+        print("no earlier build to compare with: no variable rate moves recorded", file=sys.stderr)
+    elif moved:
+        print(f"moved their variable rates together ({len(moved)}): {', '.join(moved)}", file=sys.stderr)
     return 0
 
 

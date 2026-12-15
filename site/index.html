@@ -40,7 +40,9 @@
           revert rate written as a margin alone ("SVR less 1.20%") is worked out from them. They
           are saved in this browser only, with the day you entered them: a reference rate moves
           with every rate change, so check the date. Rates marked "shared file" come with the
-          site; your own entry wins for the same lender and kind of loan.
+          site; your own entry wins for the same lender and kind of loan. An entry is marked
+          "check" when the lender's variable rates have moved since you entered it, or when it
+          is more than 60 days old.
         </p>
         <div class="actions" id="reference-form">
           <label class="inline">Lender <select id="reference-lender"></select></label>
@@ -69,6 +71,27 @@
           </thead>
           <tbody></tbody>
         </table>
+        <details id="reference-moves" hidden>
+          <summary><span id="reference-moves-count"></span></summary>
+          <p class="muted">
+            Between two weekly refreshes these lenders changed most of their variable rates by
+            the same amount, which is what a change of reference rate looks like in the data.
+            It is a reason to look the reference rate up again, not the new rate itself.
+          </p>
+          <table id="reference-moves-table">
+            <thead>
+              <tr>
+                <th>Lender</th>
+                <th class="num">Owner occ. P&amp;I</th>
+                <th class="num">Owner occ. IO</th>
+                <th class="num">Investment P&amp;I</th>
+                <th class="num">Investment IO</th>
+                <th>Between refreshes</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </details>
       </details>
 
       <nav class="tabs" role="tablist">
