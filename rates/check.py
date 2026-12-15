@@ -17,10 +17,17 @@ from pathlib import Path
 MIN_ROW_RATIO = 0.7
 MIN_BRAND_RATIO = 0.7
 MIN_ROWS = 1000
+MIN_LENDERS = 50
+# Totals hide a single missing lender, and these are the ones most clients bank with.
+KEY_LENDERS = ["CommBank", "Westpac", "NATIONAL AUSTRALIA BANK", "ANZ", "ING BANK (Australia) Ltd"]
 
 
 def _lenders(data: dict) -> int:
     return len({row["brand"] for row in data.get("rows", [])})
+
+
+def _plausible(rate) -> bool:
+    return isinstance(rate, (int, float)) and 2 <= rate <= 15
 
 
 def problems(new: dict, previous: dict | None) -> list[str]:
@@ -28,7 +35,14 @@ def problems(new: dict, previous: dict | None) -> list[str]:
     rows = new.get("rows", [])
     if len(rows) < MIN_ROWS:
         out.append(f"only {len(rows)} rows (minimum {MIN_ROWS})")
-    bad = [r for r in rows if not 2 <= r.get("rate", 0) <= 15]
+    # Absolute floors too, so a slow decline can't ratchet down week by week.
+    if _lenders(new) < MIN_LENDERS:
+        out.append(f"only {_lenders(new)} lenders (minimum {MIN_LENDERS})")
+    present = {row["brand"] for row in rows}
+    missing = [name for name in KEY_LENDERS if name not in present]
+    if missing:
+        out.append("missing key lenders: " + ", ".join(missing))
+    bad = [r for r in rows if not _plausible(r.get("rate"))]
     if bad:
         out.append(f"{len(bad)} rows with a rate outside 2-15%")
     if previous:
