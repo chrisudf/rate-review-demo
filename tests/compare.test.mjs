@@ -82,6 +82,33 @@ test("checkLoan reports the market best and the best at the current lender", () 
   assert.equal(res.atLender.row.brand, "Westpac");
 });
 
+test("offset: true keeps only products with an offset account", () => {
+  const rows = [
+    row({ brand: "Cheap", rate: 6.0 }),
+    row({ brand: "Cheap", rate: 6.3, product: "Offset loan", offset: true }),
+    row({ brand: "Other", rate: 6.2, offset: true }),
+  ];
+  assert.ok(matches(rows[0], profile));
+  assert.ok(!matches(rows[0], { ...profile, offset: true }));
+  assert.deepEqual(bestOffers(rows, profile).map((r) => r.rate), [6.0, 6.2]);
+  assert.deepEqual(bestOffers(rows, { ...profile, offset: true }).map((r) => [r.brand, r.rate]), [
+    ["Other", 6.2],
+    ["Cheap", 6.3],
+  ]);
+  // The repricing ask is for a product with offset too.
+  const loan = { ...profile, offset: true, rate: 7.0, years: 25, lender: "Cheap" };
+  assert.equal(checkLoan(rows, loan).atLender.row.product, "Offset loan");
+});
+
+test("scanBook reads the offset column", () => {
+  const rows = [row({ brand: "Cheap", rate: 6.0 }), row({ brand: "Other", rate: 6.6, offset: true })];
+  const base = { lender: "", balance: "500000", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const out = scanBook([{ ...base, client: "plain" }, { ...base, client: "offset", offset: "Yes" }], rows, ["Cheap", "Other"]);
+  const byClient = Object.fromEntries(out.map((r) => [r.loan.client, r.target.row.brand]));
+  assert.deepEqual(byClient, { plain: "Cheap", offset: "Other" });
+  assert.equal(toLoan({ ...base, offset: "no" }, BRANDS).offset, false);
+});
+
 test("resolveLender maps broker shorthand to CDR brand names", () => {
   assert.equal(resolveLender("NAB", BRANDS), "NATIONAL AUSTRALIA BANK");
   assert.equal(resolveLender("Commonwealth Bank", BRANDS), "CommBank");

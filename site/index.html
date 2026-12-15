@@ -67,6 +67,9 @@
           <label class="wide">Current lender (optional)
             <select name="lender" id="lender-select"><option value="">—</option></select>
           </label>
+          <label class="check">
+            <input name="offset" id="offset-needed" type="checkbox" /> Offset account needed
+          </label>
           <label>Current fees ($ a year)
             <input name="annualFee" type="number" step="1" min="0" value="0" />
           </label>
@@ -132,7 +135,8 @@
         <p>
           Upload a CSV of variable-rate loans. The file is read in your browser and never uploaded.
           Columns: <code>client, lender, balance, rate, years_left, lvr, purpose, repayment</code>,
-          and optionally <code>annual_fee</code> (package or service fees the client pays today).
+          and optionally <code>annual_fee</code> (package or service fees the client pays today)
+          and <code>offset</code> (<code>yes</code> when the client uses an offset account).
         </p>
         <div class="actions">
           <label class="button">Choose CSV<input type="file" id="book-file" accept=".csv,text/csv" hidden /></label>

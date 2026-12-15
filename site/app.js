@@ -33,9 +33,11 @@ function el(tag, props = {}, ...children) {
 
 function productCell(row) {
   // Only link to the lender's own https page.
-  return row.url && /^https:\/\//.test(row.url)
-    ? el("a", { href: row.url, target: "_blank", rel: "noopener noreferrer" }, row.product)
-    : row.product;
+  const name =
+    row.url && /^https:\/\//.test(row.url)
+      ? el("a", { href: row.url, target: "_blank", rel: "noopener noreferrer" }, row.product)
+      : row.product;
+  return row.offset ? el("span", {}, name, el("span", { class: "chip" }, "offset")) : name;
 }
 
 // ---------- fees ----------
@@ -73,6 +75,7 @@ function readLoan() {
     repayment: f.get("repayment"),
     lender: f.get("lender") || null,
     annualFee: Math.max(0, parseFloat(f.get("annualFee")) || 0),
+    offset: f.get("offset") === "on",
     type: "VARIABLE",
   };
 }
@@ -90,9 +93,10 @@ function renderCheck() {
   const { offers, best, atLender } = checkLoan(DATA.rows, loan, { limit: 12, panel: PANEL, ...costs });
   const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
   const onPanel = PANEL ? " on your panel" : "";
+  const withOffset = loan.offset ? " with an offset account" : "";
   const parts = [];
   if (!best) {
-    parts.push(el("p", {}, `No published variable rate${onPanel} matches this loan.`));
+    parts.push(el("p", {}, `No published variable rate${withOffset}${onPanel} matches this loan.`));
   } else if (best.gap <= 0) {
     parts.push(
       el("p", { class: "good" }, `${pct(loan.rate)} is at or below the lowest matching published rate${onPanel} (${pct(best.row.rate)}).`),
@@ -102,7 +106,7 @@ function renderCheck() {
       el(
         "p",
         { class: "headline" },
-        `Lowest matching rate${onPanel}: ${pct(best.row.rate)} at ${displayName(best.row.brand)} — `,
+        `Lowest matching rate${withOffset}${onPanel}: ${pct(best.row.rate)} at ${displayName(best.row.brand)} — `,
         el("strong", {}, `${pct(best.gap)} lower`),
         `, about ${money.format(best.monthly)}/month or ${money.format(best.annual)}/year.`,
       ),
@@ -135,7 +139,7 @@ function renderCheck() {
                   (atLender.net.annualFee > loan.annualFee ? `; that product charges ${money.format(atLender.net.annualFee)}/year in fees).` : ").")
               : ".",
           )
-        : el("p", {}, `${displayName(loan.lender)} publishes no matching variable rate.`),
+        : el("p", {}, `${displayName(loan.lender)} publishes no matching variable rate${withOffset}.`),
     );
   }
   parts.push(el("p", { class: "muted" }, `Current repayment ≈ ${money.format(now)}/month.`));
@@ -507,6 +511,14 @@ async function init() {
   const res = await fetch("data/rates.json", { cache: "no-cache" });
   DATA = await res.json();
   BRANDS = [...new Set(DATA.rows.map((r) => r.brand))].sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  // Products an offset account can be linked to. A data file from before this was collected has no list.
+  if (DATA.offset) {
+    const offset = new Set(DATA.offset);
+    for (const row of DATA.rows) row.offset = offset.has(feeKey(row));
+  } else {
+    $("#offset-needed").disabled = true;
+    $("#offset-needed").parentElement.title = "Offset information is not in this data yet.";
+  }
 
   const fetched = new Date(DATA.fetchedAt);
   $("#data-meta").textContent =

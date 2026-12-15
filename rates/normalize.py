@@ -307,8 +307,26 @@ def product_fees(product: dict) -> dict | None:
 
 
 def fee_key(brand: str, product_id: str | None) -> str:
-    """Key of a product in rates.json "fees". Product ids repeat across white-label brands."""
+    """Key of a product in rates.json "fees" and "offset". Product ids repeat across white-label brands."""
     return f"{brand}|{product_id}"
+
+
+_NAME_NO_OFFSET = re.compile(r"\b(no|non|without)[- ]?offset\b", re.IGNORECASE)
+_NAME_OFFSET = re.compile(r"\boffset\b", re.IGNORECASE)
+
+
+def has_offset(product: dict) -> bool:
+    """Can an offset account be linked to this product?
+
+    Banks say so with an OFFSET feature, in the product name ("Offset Home Loan"), or both.
+    A name that rules it out ("No Offset Mortgage") wins over everything else.
+    """
+    name = product.get("name") or ""
+    if _NAME_NO_OFFSET.search(name):
+        return False
+    if _NAME_OFFSET.search(name):
+        return True
+    return any((feature.get("featureType") or "").upper() == "OFFSET" for feature in product.get("features") or [])
 
 
 def _dedupe(rows: list[dict]) -> list[dict]:

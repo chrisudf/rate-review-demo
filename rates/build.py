@@ -14,22 +14,26 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cdr
-from .normalize import fee_key, product_fees, product_rows
+from .normalize import fee_key, has_offset, product_fees, product_rows
 
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "site" / "data" / "rates.json"
 
 
 def build(raw: list[dict], fetched_at: str) -> dict:
     """raw = [{"brand": name, "error": str|None, "products": [product detail, ...]}, ...]"""
-    rows, brands, fees = [], [], {}
+    rows, brands, fees, offset = [], [], {}, []
     for entry in sorted(raw, key=lambda e: e["brand"].lower()):
         brand_rows = []
         for product in entry["products"]:
             product_rate_rows = product_rows(entry["brand"], product)
             brand_rows += product_rate_rows
-            # Fees only for products that have a rate to show.
-            if product_rate_rows and (product_fee := product_fees(product)) is not None:
-                fees[fee_key(entry["brand"], product.get("productId"))] = product_fee
+            if not product_rate_rows:
+                continue  # fees and features only for products that have a rate to show
+            key = fee_key(entry["brand"], product.get("productId"))
+            if (product_fee := product_fees(product)) is not None:
+                fees[key] = product_fee
+            if has_offset(product):
+                offset.append(key)
         rows += brand_rows
         brands.append(
             {
@@ -44,6 +48,7 @@ def build(raw: list[dict], fetched_at: str) -> dict:
         "source": "Consumer Data Right public product reference data",
         "brands": brands,
         "fees": fees,
+        "offset": sorted(set(offset)),
         "rows": rows,
     }
 

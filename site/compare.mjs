@@ -86,10 +86,12 @@ export function monthlyRepayment(balance, annualRatePct, years, repayment = "PI"
 
 /**
  * Does a rate row apply to this loan?
- * profile: {purpose: "OO"|"INV", repayment: "PI"|"IO", lvr, balance, type: "VARIABLE"|"FIXED", fixedMonths}
+ * profile: {purpose: "OO"|"INV", repayment: "PI"|"IO", lvr, balance, type: "VARIABLE"|"FIXED", fixedMonths, offset}
+ * `offset: true` keeps only products an offset account can be linked to (`row.offset`).
  */
 export function matches(row, profile) {
   if (row.type !== (profile.type ?? "VARIABLE")) return false;
+  if (profile.offset && !row.offset) return false;
   if (row.type === "FIXED" && row.fixedMonths !== profile.fixedMonths) return false;
   if (row.purpose !== "ANY" && row.purpose !== profile.purpose) return false;
   if (row.repayment !== "ANY" && row.repayment !== profile.repayment) return false;
@@ -209,6 +211,7 @@ const PURPOSES = {
   investment: "INV",
   investor: "INV",
 };
+const YES = new Set(["y", "yes", "true", "1", "offset"]);
 const REPAYMENTS = {
   pi: "PI",
   "p i": "PI",
@@ -280,6 +283,7 @@ export function toLoan(rec, brandNames) {
     years: num(rec.years_left ?? rec.years),
     lvr: num(rec.lvr),
     annualFee: num(rec.annual_fee) || 0, // optional column: package or service fees paid today
+    offset: YES.has(squash(rec.offset)), // optional column: the client uses an offset account
     purpose: PURPOSES[squash(rec.purpose)] ?? null,
     repayment: REPAYMENTS[squash(rec.repayment)] ?? null,
     type: "VARIABLE",

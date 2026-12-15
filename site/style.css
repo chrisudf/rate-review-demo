@@ -28,7 +28,9 @@ body { margin: 0; line-height: 1.5; }
 .panel summary { cursor: pointer; font-weight: 600; }
 .panel p { margin: 10px 0 0; max-width: 80ch; }
 .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 16px; margin: 4px 0 6px; }
-.checks label { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); font-size: 0.9rem; }
+.checks label, label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); font-size: 0.9rem; }
+label.check { align-self: end; padding-bottom: 8px; }
+.chip { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #eef0f2; color: var(--muted); font-size: 0.72rem; white-space: nowrap; }
 
 .tabs { display: flex; gap: 4px; margin: 22px 0 16px; border-bottom: 1px solid var(--line); }
 .tabs button {

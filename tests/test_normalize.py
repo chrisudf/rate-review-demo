@@ -1,7 +1,7 @@
 import unittest
 
 from rates.build import build
-from rates.normalize import duration_months, excluded_product, fee_key, name_lvr, product_fees, product_rows
+from rates.normalize import duration_months, excluded_product, fee_key, has_offset, name_lvr, product_fees, product_rows
 
 
 def rate(**overrides):
@@ -237,7 +237,35 @@ class ProductFeesTest(unittest.TestCase):
         self.assertEqual(self.fees(), {"upfront": 0, "annual": 0, "items": []})
 
 
+class OffsetTest(unittest.TestCase):
+    def test_feature_or_name_says_offset(self):
+        self.assertTrue(has_offset(product(features=[{"featureType": "REDRAW"}, {"featureType": "OFFSET"}])))
+        self.assertTrue(has_offset(product(name="Variable Rate Offset Home Loan")))
+        self.assertFalse(has_offset(product(features=[{"featureType": "REDRAW"}])))
+        self.assertFalse(has_offset(product()))
+
+    def test_name_ruling_it_out_wins(self):
+        no_offset = product(name="Owner Occupier P&I No Offset Mortgage", features=[{"featureType": "OFFSET"}])
+        self.assertFalse(has_offset(no_offset))
+        self.assertFalse(has_offset(product(name="Home Loan (Non-Offset)")))
+        self.assertFalse(has_offset(product(name="Basic Loan without offset")))
+
+
 class BuildTest(unittest.TestCase):
+    def test_build_lists_products_with_offset(self):
+        raw = [
+            {
+                "brand": "Zed Bank",
+                "error": None,
+                "products": [
+                    product(features=[{"featureType": "OFFSET"}]),
+                    {**product(name="Basic"), "productId": "p2"},
+                    {**product(name="Bridging Offset Loan"), "productId": "p3"},  # no rate rows
+                ],
+            }
+        ]
+        self.assertEqual(build(raw, "2026-12-15T00:00:00+00:00")["offset"], ["Zed Bank|p1"])
+
     def test_build_keeps_fees_for_products_with_rates(self):
         raw = [
             {

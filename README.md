@@ -5,7 +5,8 @@ A demo tool for Australian mortgage brokers: is a client paying more than they n
 It compares a variable home-loan rate with every rate lenders publish through the
 **Consumer Data Right (CDR)**, and shows the saving in dollars.
 
-- **Check one loan**: enter rate, balance, years left, LVR, purpose and repayment type. See the
+- **Check one loan**: enter rate, balance, years left, LVR, purpose and repayment type, and
+  whether the client needs an offset account. See the
   lowest matching published rates, the best rate at the client's current lender (a repricing
   ask), and the saving per month and year. Each offer also shows the lender's published fees,
   what is left in the first year after fees, and how many months the move takes to pay back.
@@ -53,6 +54,14 @@ Lenders without usable data are still listed, marked "no rates", so a search exp
 loans with: the lowest-rate table and the book scan's refinance candidates then come from those
 lenders only. A client's current lender is always checked for a repricing ask, on the panel or
 not. The choice is kept in the browser (`localStorage`); nothing is sent anywhere.
+
+### Offset accounts
+
+Tick "Offset account needed" (or put `yes` in an `offset` column of the CSV) to compare only
+products an offset account can be linked to. That comes from the product's `OFFSET` feature or
+its name; a name that rules it out ("No Offset Mortgage") wins. Products with offset carry an
+"offset" chip in the tables either way. Where a lender offers offset on its variable rate only,
+the fixed rates of that product are still listed as having it.
 
 ### Net saving
 
