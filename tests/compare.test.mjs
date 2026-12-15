@@ -15,6 +15,7 @@ import {
   impliedRevertRate,
   isoDay,
   lenderDeals,
+  lenderGroup,
   mapColumns,
   matches,
   missingColumns,
@@ -28,6 +29,7 @@ import {
   readRepayment,
   repayText,
   resolveLender,
+  sameGroup,
   scanBook,
   suggestLenders,
   termLabel,
@@ -950,4 +952,44 @@ test("a counted cashback says what goes back if the loan leaves early", () => {
   assert.equal(flagged.status, "refinance");
   assert.match(flagged.note, /cashback 50% repayable if the loan closes within 12 months/);
   assert.doesNotMatch(scanBook([base], rows, ["Other", "Plain"])[0].note ?? "", /repayable/);
+});
+
+test("a move inside one banking group earns no cashback", () => {
+  assert.equal(lenderGroup("BankSA"), "Westpac Group");
+  assert.equal(lenderGroup("IMB Bank"), null);
+  assert.ok(sameGroup("ME Bank - ME Go", "Bank of Queensland Limited"));
+  assert.ok(sameGroup("Greater Bank", "Newcastle Permanent"));
+  assert.ok(sameGroup("IMB Bank", "IMB Bank"));
+  assert.ok(!sameGroup("IMB Bank", "Hume Bank")); // two brands on their own are not a group
+  assert.ok(!sameGroup("Westpac", "CommBank"));
+  assert.ok(!sameGroup("", "Westpac"));
+  assert.ok(!sameGroup("Westpac", null));
+
+  const rows = [
+    row({ brand: "ME Bank - ME Go", productId: "me", rate: 6.2 }),
+    row({ brand: "Bank of Queensland Limited", productId: "boq", rate: 6.95 }),
+  ];
+  const cashback = { [feeKey(rows[0])]: { min: 3000, max: 3000, info: [], open: { min: 3000, max: 3000 }, tiers: [{ amount: 3000 }] } };
+  const loan = { ...profile, rate: 7.0, years: 25, balance: 500000 };
+
+  const outside = checkLoan(rows, { ...loan, lender: "Westpac" }, { cashback, switchCost: 800 });
+  assert.equal(outside.best.net.cashback, 3000);
+  assert.equal(outside.best.group, null);
+
+  const inside = checkLoan(rows, { ...loan, lender: "Bank of Queensland Limited" }, { cashback, switchCost: 800 });
+  assert.equal(inside.best.row.brand, "ME Bank - ME Go");
+  assert.equal(inside.best.group, "BOQ Group");
+  assert.equal(inside.best.net.cashback, 0);
+  assert.equal(inside.best.net.upfront, 800); // still a refinance: the switching cost stays
+  assert.equal(inside.best.net.firstYear, outside.best.net.firstYear - 3000);
+  assert.equal(inside.atLender.group, null); // the lender itself is a reprice, not a group move
+
+  const base = { client: "a", balance: "500000", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const names = ["ME Bank - ME Go", "Bank of Queensland Limited", "Westpac"];
+  const [moved] = scanBook([{ ...base, lender: "BOQ" }], rows, names, { cashback });
+  assert.equal(moved.status, "refinance");
+  assert.match(moved.note, /same banking group as the current lender \(BOQ Group\): no cashback counted/);
+  assert.doesNotMatch(scanBook([{ ...base, lender: "Westpac" }], rows, names, { cashback })[0].note ?? "", /banking group/);
+  // Not counting cashbacks at all: nothing was lost, so nothing to say.
+  assert.doesNotMatch(scanBook([{ ...base, lender: "BOQ" }], rows, names)[0].note ?? "", /banking group/);
 });

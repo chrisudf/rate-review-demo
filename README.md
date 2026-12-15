@@ -190,7 +190,33 @@ costs to move:
   book's note say so. The sums do not change: the tool cannot know when a client will move
   again.
 
-A reprice at the current lender has no switching cost and earns no cashback. The book scan still flags on the rate
+A reprice at the current lender has no switching cost and earns no cashback. Neither does a
+move to another brand of the same banking group: it is a full refinance, with its switching
+cost and fees, but banks pay cashbacks for a loan that comes from outside ("external
+refinance", "refinance from another financial institution"). The table then reads "not for a
+loan already with this banking group", and the book's note says which group. The groups:
+
+| Group | Brands in the data |
+| --- | --- |
+| Westpac Group | Westpac, St.George, Bank of Melbourne, BankSA |
+| Commonwealth Bank | CommBank, Bankwest, Unloan |
+| NAB | NAB, Ubank |
+| ANZ | ANZ, ANZ Plus, Suncorp Bank |
+| BOQ Group | BOQ, Virgin Money, ME Bank, BOQ Specialist |
+| Bendigo and Adelaide Bank | Bendigo Bank, Up |
+| NGM Group | Greater Bank, Newcastle Permanent |
+| Teachers Mutual Bank | Teachers Mutual Bank, Firefighters Mutual Bank, Health Professionals Bank, UniBank |
+| P&N Group | P&N Bank, BCU Bank |
+| MyState | MyState Bank, Auswide Bank |
+| Community First Bank | Community First (CommFCU), Easy Street |
+| Police Bank | Police Bank, Border Bank |
+| AMP Bank | AMP, AMP Bank GO |
+
+The list is `LENDER_GROUPS` in `site/compare.mjs`. White-label brands that only share a
+funder (Qantas Money, NRMA, Tiimely Home and others funded by Bendigo and Adelaide Bank) are
+not grouped, so a cashback can still count between them.
+
+The book scan still flags on the rate
 gap alone; a candidate whose first year is negative after fees gets a note saying so.
 
 ### Weekly refresh

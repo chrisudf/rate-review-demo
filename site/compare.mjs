@@ -193,6 +193,38 @@ export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
  * because a repricing ask needs no accreditation.
  */
 /** Has a tier's offer closed? `tier.until` is its last day ("2027-02-28"); `today` a Date or null. */
+/**
+ * Brands that are one bank or one banking group, by CDR brand name. A cashback is paid for a
+ * loan that comes in from outside ("external refinance", "refinance from another financial
+ * institution"), so a move between two brands of a group is priced without one. Brands that
+ * only share a funder (white labels) are not grouped.
+ */
+const LENDER_GROUPS = {
+  "Westpac Group": ["Westpac", "St.George Bank", "Bank of Melbourne", "BankSA"],
+  "Commonwealth Bank group": ["CommBank", "Bankwest", "Unloan"],
+  "NAB group": ["NATIONAL AUSTRALIA BANK", "Ubank"],
+  "ANZ group": ["ANZ", "ANZ Plus", "Suncorp Bank"],
+  "BOQ Group": ["Bank of Queensland Limited", "Virgin Money", "ME Bank - ME Go", "BOQ Specialist"],
+  "Bendigo and Adelaide Bank": ["Bendigo Bank", "Up"],
+  "NGM Group": ["Greater Bank", "Newcastle Permanent"],
+  "Teachers Mutual Bank group": ["Teachers Mutual Bank", "Firefighters Mutual Bank", "Health Professionals Bank", "UniBank"],
+  "P&N Group": ["P&N Bank", "BCU Bank"],
+  "MyState group": ["MyState Bank", "Auswide Bank Ltd"],
+  "Community First Bank": ["CommFCU", "Easy Street"],
+  "Police Bank": ["Police Bank", "Border Bank"],
+  "AMP Bank": ["AMP - My AMP", "AMP Bank GO"],
+};
+const GROUP_OF = new Map(Object.entries(LENDER_GROUPS).flatMap(([group, brands]) => brands.map((b) => [b, group])));
+
+/** The banking group a CDR brand belongs to ("BOQ Group"), or null for a brand on its own. */
+export const lenderGroup = (brand) => GROUP_OF.get(brand) ?? null;
+
+/** True when two brands are the same lender or belong to one banking group. */
+export function sameGroup(a, b) {
+  if (!a || !b) return false;
+  return a === b || (lenderGroup(a) != null && lenderGroup(a) === lenderGroup(b));
+}
+
 export const tierClosed = (tier, today) => Boolean(today && tier.until && parseDate(tier.until) < dayOf(today));
 
 /**
@@ -252,16 +284,18 @@ export function checkLoan(
   // `cashback` is the data's cashback map when offers are to be counted (see cashbackAmount).
   const offer = (row) => {
     const gross = savings(loan, row.rate);
+    // A sister brand of the current lender: a full refinance, but not an external one.
+    const group = row.brand !== loan.lender && sameGroup(row.brand, loan.lender) ? lenderGroup(row.brand) : null;
     const net = netSavings(gross.monthly, fees?.[feeKey(row)] ?? null, {
       switchCost,
       currentAnnualFee: loan.annualFee || 0,
       sameLender: row.brand === loan.lender,
-      cashback: cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan, today),
+      cashback: group ? 0 : cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan, today),
       breakCost,
     });
     // What the counted cashback's conditions take back if the loan leaves early, or null.
     const repay = net.cashback > 0 ? (cashbackTier(cashback[feeKey(row)], cashbackChannel, loan, today)?.repay ?? null) : null;
-    return { row, ...gross, net, repay };
+    return { row, ...gross, net, repay, group };
   };
   const offers = bestOffers(rows, loan, { limit, panel }).map(offer);
   const lenderRow = loan.lender ? bestOffers(rows, loan, { limit: 1, brand: loan.lender })[0] : null;
@@ -784,6 +818,11 @@ export function scanBook(
       breakCost: breaking?.cost ?? 0,
     });
     const noMatch = panel ? "no matching published rate on the panel" : "no matching published rate";
+    // A cashback that would have counted, had the target not been a sister brand.
+    const groupNote = (t) =>
+      t?.group && cashbackAmount(cashback?.[feeKey(t.row)], cashbackChannel, loan, today) > 0
+        ? `same banking group as the current lender (${t.group}): no cashback counted`
+        : null;
     const unknownLender = loan.lenderInput && !loan.lender ? `no published rates for "${loan.lenderInput}" in this data` : null;
     // A settlement date in the future is a typo, not a clawback risk.
     const settledMonths = loan.settled == null || loan.settled > now ? null : monthsBetween(loan.settled, now);
@@ -821,6 +860,7 @@ export function scanBook(
       if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);
       if (loan.lvr == null) notes.push("LVR unknown: target assumes the best LVR tier");
       if (target.repay) notes.push(`cashback ${repayText(target.repay)}`);
+      if (groupNote(target)) notes.push(groupNote(target));
       return {
         loan, best, atLender, status: "break", target, annual: chosen.annual, daysLeft, clawback,
         breakCost: breaking.cost, termNet, note: notes.join("; "),
@@ -889,6 +929,7 @@ export function scanBook(
       );
     }
     if (status === "refinance" && target.repay) notes.push(`cashback ${repayText(target.repay)}`);
+    if (status === "refinance" && groupNote(target)) notes.push(groupNote(target));
     const note = notes.join("; ");
     return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, clawback, note };
   });

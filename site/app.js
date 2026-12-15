@@ -17,6 +17,7 @@ import {
   parseDate,
   repayText,
   resolveLender,
+  sameGroup,
   savings,
   scanBook,
   suggestLenders,
@@ -78,7 +79,11 @@ function shortDate(iso) {
 }
 
 /** What a product's cashback offer means for this loan, in a few words. */
-function cashbackText(offer, loan) {
+function cashbackText(offer, loan, brand) {
+  // Paid for a loan that comes in from outside: not from the lender itself or a sister brand.
+  if (sameGroup(brand, loan.lender)) {
+    return `cashback ${cashbackRange(offer)}: not for a loan already with ${brand === loan.lender ? "this lender" : "this banking group"}`;
+  }
   if (!offer.tiers) {
     // Data from before tiers were read: the range, and who can have it.
     const upTo = offer.open && offer.open.max < offer.max ? ` (${money.format(offer.max)} direct)` : "";
@@ -116,10 +121,12 @@ function feesCell(row, loan) {
   const offer = DATA.cashback?.[feeKey(row)];
   if (offer) {
     // The bank's own conditions: loan size, refinance only, direct applications only.
-    cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || "See the lender's terms." }, cashbackText(offer, loan)));
+    cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || "See the lender's terms." }, cashbackText(offer, loan, row.brand)));
     // What this loan's tier takes back if the loan leaves early.
     const today = new Date();
-    const tier = cashbackTier(offer, "broker", loan, today) ?? cashbackTier(offer, "direct", loan, today);
+    const tier = sameGroup(row.brand, loan.lender)
+      ? null
+      : (cashbackTier(offer, "broker", loan, today) ?? cashbackTier(offer, "direct", loan, today));
     if (tier?.repay) cell.append(el("div", { class: "note" }, repayText(tier.repay)));
   }
   return cell;
@@ -649,7 +656,8 @@ function netCells(r, target) {
   if (!target) return ["", "", "", "", "", "", "", ""];
   const fees = DATA.fees?.[feeKey(target.row)];
   const staying = target.row.brand === r.loan.lender;
-  const offer = staying ? null : DATA.cashback?.[feeKey(target.row)];
+  // No cashback columns for a reprice, or for a move to a sister brand of the current lender.
+  const offer = staying || sameGroup(target.row.brand, r.loan.lender) ? null : DATA.cashback?.[feeKey(target.row)];
   const net = target.net;
   const months =
     staying && net.upfront === 0 ? "" : net.breakEvenMonths === Infinity ? "never" : Math.ceil(net.breakEvenMonths);
