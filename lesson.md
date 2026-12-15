@@ -11,3 +11,15 @@
   The same goes for names: `>90 LVR` is a floor, not a cap, and some names contradict the fields.
 - Covered by: `test_lvr_tier_scale_decided_per_tier`, `test_above_prefixes_are_floors`,
   `test_name_conflicting_with_fields_drops_row`.
+
+## 2. A new field in rates.json must also count as a change
+
+- **Symptom**: none seen live; found in review of the December patches. A weekly build with new
+  fees, cashbacks, moves or held rates would have been thrown away when no rate had moved.
+- **Cause**: the workflow's "did anything change?" step compared `rows` only, written when
+  `rows` was all the file had. The unit tests do not run the workflow.
+- **Fix**: `rates.check.same_data` compares every part in `PUBLISHED`.
+- **Lesson**: when the build writes a new part, add it to `PUBLISHED`. Keep logic the workflow
+  needs in a tested function, not inline in the YAML. A new test file has to be added to both
+  `tests.yml` and `refresh-rates.yml`.
+- Covered by: `test_same_data_looks_at_more_than_the_rates`.
