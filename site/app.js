@@ -41,6 +41,7 @@ import {
   suggestLenders,
   termLabel as termName,
   tierClosed,
+  tierEnds,
 } from "./compare.mjs";
 import { LANGUAGES, N_, language, locale, setLanguage, startLanguage, storeLanguage, storedLanguage, t } from "./i18n.mjs";
 
@@ -54,6 +55,8 @@ let BRANDS = [];
 let lastScan = [];
 // Lenders the broker can write loans with: a Set of brand names, or null for every lender.
 let PANEL = null;
+// Panel lenders with no rates in this week's data: kept, so they are still ticked when they are back.
+let PANEL_AWAY = [];
 const PANEL_KEY = "rate-review.panel";
 // Lenders' reference rates as the user entered them: {brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated}}.
 let REFERENCES = {};
@@ -222,7 +225,7 @@ function cashbackText(offer, loan, brand) {
   // The data can be a week old: an offer that has closed since is not on offer any more.
   const today = new Date();
   if (offer.tiers.every((tier) => tierClosed(tier, today))) {
-    return t("cashback offer closed {date}", { date: shortDate(offer.tiers.map((tier) => tier.until).sort().at(-1)) });
+    return t("cashback offer closed {date}", { date: shortDate(offer.tiers.map(tierEnds).sort().at(-1)) });
   }
   const direct = cashbackAmount(offer, "direct", loan, today);
   const broker = cashbackAmount(offer, "broker", loan, today);
@@ -807,8 +810,9 @@ function wireLenderSearch() {
 function loadPanel() {
   try {
     const saved = JSON.parse(localStorage.getItem(PANEL_KEY));
-    // Lenders that have left the data are dropped; an unreadable value means every lender.
-    return Array.isArray(saved) ? new Set(saved.filter((b) => BRANDS.includes(b))) : null;
+    if (!Array.isArray(saved)) return null; // an unreadable value means every lender
+    PANEL_AWAY = saved.filter((b) => !BRANDS.includes(b));
+    return new Set(saved.filter((b) => BRANDS.includes(b)));
   } catch {
     return null;
   }
@@ -816,7 +820,7 @@ function loadPanel() {
 
 function savePanel() {
   try {
-    if (PANEL) localStorage.setItem(PANEL_KEY, JSON.stringify([...PANEL]));
+    if (PANEL) localStorage.setItem(PANEL_KEY, JSON.stringify([...PANEL, ...PANEL_AWAY]));
     else localStorage.removeItem(PANEL_KEY);
   } catch {
     // Private browsing or blocked storage: the panel still works until the page is closed.
@@ -854,6 +858,7 @@ function wirePanel() {
   const ticked = () => boxes.filter((b) => b.checked).map((b) => b.value);
   list.addEventListener("change", () => setPanel(ticked()));
   const setAll = (on) => {
+    PANEL_AWAY = [];
     for (const b of boxes) b.checked = on;
     setPanel(ticked());
   };
@@ -1338,7 +1343,8 @@ function downloadResults() {
         .join(","),
     );
   }
-  download("rate-review-results.csv", lines.join("\n"), "text/csv");
+  // The mark tells Excel the file is UTF-8: the action and the note can be Chinese.
+  download("rate-review-results.csv", `\ufeff${lines.join("\n")}`, "text/csv");
 }
 
 /** Hand the browser a file made on the page. */

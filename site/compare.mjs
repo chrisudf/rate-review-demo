@@ -251,9 +251,11 @@ export function settleText(settle) {
   return `${t("must settle")} `;
 }
 
+/** The last day a tier can be had ("2027-02-28"): to apply, or to settle by when that is sooner. Null for no end. */
+export const tierEnds = (tier) => [tier.until, tier.settle?.by].filter(Boolean).sort()[0] ?? null;
+
 /** True once a tier can no longer be had: applications have closed, or its settle-by date has gone. */
-export const tierClosed = (tier, today) =>
-  Boolean(today && ((tier.until && parseDate(tier.until) < dayOf(today)) || (tier.settle?.by && parseDate(tier.settle.by) < dayOf(today))));
+export const tierClosed = (tier, today) => Boolean(today && tierEnds(tier) && parseDate(tierEnds(tier)) < dayOf(today));
 
 /**
  * The tier of a product's cashback offer that a loan ({balance, lvr}) gets, or null: the
@@ -448,6 +450,7 @@ export function parseCsv(text) {
 
 /** One cell of a CSV file: quoted when it must be, and never read as a formula. */
 export function csvCell(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return String(v); // -350 is a number, not a formula
   const s = String(v ?? "");
   // Leading = + - @ would run as a formula when the CSV is opened in Excel.
   const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
@@ -616,6 +619,9 @@ const REFERENCE_WORDS = /\b(?:svr|reference|standard variable|index|base)\b/;
 const BELOW_WORDS = /\bless\b|\bminus\b|\bbelow\b|\boff\b|\bunder\b|\bdiscount|[-−–]/;
 const ABOVE_WORDS = /\bplus\b|\babove\b|\bover\b|\bloading\b|\+/;
 
+// A lone figure this big is the rate, not a margin: "7.49% p.a. - variable".
+const MARGIN_BELOW = 5;
+
 /**
  * A contract's revert rate as it is written. Contracts give it as a figure or as the lender's
  * reference rate less a margin:
@@ -639,6 +645,7 @@ export function readRevert(text, reference = null) {
   if (sign < 0) return figures.length === 1 ? { rate: figures[0].value } : null;
   const way = below >= 0 ? 1 : -1;
   if (figures.length === 1) {
+    if (figures[0].value >= MARGIN_BELOW) return { rate: figures[0].value };
     const margin = way * figures[0].value;
     return reference > 0 ? { rate: cents(reference - margin), reference, margin } : { margin };
   }
@@ -840,6 +847,18 @@ export function referenceCsvProblems(text) {
   return problems;
 }
 
+/** Two entries of one lender as one: the line with the later `updated` day, the second when they are the same. */
+function mergeEntries(first, second) {
+  if (!first) return second;
+  const later = (a, b) => (a && (a.updated ?? "") > (b.updated ?? "") ? a : b);
+  const { products: before = {}, ...kept } = first;
+  const { products: mine = {}, ...own } = second;
+  const products = { ...before };
+  for (const [product, sub] of Object.entries(mine)) products[product] = later(products[product], sub);
+  const standard = !hasRate(own) ? kept : !hasRate(kept) ? own : later(kept, own);
+  return { ...standard, ...(Object.keys(products).length ? { products } : {}) };
+}
+
 /**
  * The table that comes with the site: the text of site/data/reference-rates.csv, which may
  * be missing. A lender may be named as in a client book ("NAB"); a name that matches no
@@ -849,20 +868,10 @@ export function referenceCsvProblems(text) {
  */
 export function sharedReferences(csvText, brandNames) {
   const out = {};
-  const later = (a, b) => (a && (a.updated ?? "") > (b.updated ?? "") ? a : b);
   const typed = cleanReferences(typeof csvText === "string" ? referencesFromCsv(csvText) : null);
   for (const [name, entry] of Object.entries(typed)) {
     const brand = brandNames.includes(name) ? name : resolveLender(name, brandNames) || name;
-    if (!out[brand]) {
-      out[brand] = entry;
-      continue;
-    }
-    const { products: before = {}, ...kept } = out[brand];
-    const { products: mine = {}, ...own } = entry;
-    const products = { ...before };
-    for (const [product, sub] of Object.entries(mine)) products[product] = later(products[product], sub);
-    const standard = !hasRate(own) ? kept : !hasRate(kept) ? own : later(kept, own);
-    out[brand] = { ...standard, ...(Object.keys(products).length ? { products } : {}) };
+    out[brand] = mergeEntries(out[brand], entry);
   }
   return out;
 }
@@ -882,7 +891,7 @@ export function importReferences(text, brandNames) {
   const unknown = [];
   for (const [name, entry] of Object.entries(cleaned)) {
     const brand = brandNames.includes(name) ? name : resolveLender(name, brandNames);
-    if (brand) table[brand] = entry;
+    if (brand) table[brand] = mergeEntries(table[brand], entry);
     else unknown.push(name);
   }
   const dropped = Object.keys(lenders).filter((name) => !(name in cleaned));
@@ -1142,6 +1151,8 @@ const settledInWindow = (ago, months) =>
  * `fill` offers one value for every row when the file has no such column; `reads` tells
  * whether a value is one the field understands, for headers like "Loan Type" that hold the
  * purpose in one export and "Variable" or "Fixed" in the next.
+ * `original` names the loan's whole term, not what is left of it: used only when the file has
+ * no column for the time left.
  * `label` and the second of each `fill` pair are English: pass them through t() where shown.
  */
 export const BOOK_FIELDS = [
@@ -1167,13 +1178,14 @@ export const BOOK_FIELDS = [
   {
     key: "years_left", label: N_("Years left"), need: true, or: ["months_left", "loan_end"],
     names: ["years_left", "years", "remaining_term", "remaining_term_years", "remaining_term_yrs", "term_remaining", "remaining_years",
-      "years_remaining", "loan_term_remaining", "term_years", "loan_term_years", "loan_term", "term"],
+      "years_remaining", "loan_term_remaining"],
+    original: ["term_years", "loan_term_years", "loan_term", "term"],
     fill: [["=25", N_("Assume 25 years for every loan")], ["=30", N_("Assume 30 years for every loan")]],
   },
   {
     key: "months_left", label: N_("Months left (if no years)"),
-    names: ["months_left", "remaining_months", "months_remaining", "remaining_term_months", "term_remaining_months",
-      "term_months", "loan_term_months"],
+    names: ["months_left", "remaining_months", "months_remaining", "remaining_term_months", "term_remaining_months"],
+    original: ["term_months", "loan_term_months"],
   },
   {
     key: "loan_end", label: N_("Loan end date (if no years)"),
@@ -1233,6 +1245,11 @@ export const BOOK_FIELDS = [
   },
 ];
 
+// The fields that say how long a loan has to run.
+const TIME_LEFT = ["years_left", "months_left", "loan_end"];
+// No home loan runs longer: a figure above this is a term in months.
+const MAX_YEARS = 50;
+
 /**
  * Which header of a file feeds each book field: {field: header | "=value" | ""}.
  * `saved` is what the user chose before for this layout; "" there means "leave this one out".
@@ -1250,12 +1267,20 @@ export function mapColumns(headers, saved = {}, records = []) {
     mapping[field.key] = saved[field.key];
     if (present.has(mapping[field.key])) taken.add(mapping[field.key]);
   }
+  const chosen = new Set(Object.keys(mapping));
   for (const field of BOOK_FIELDS) {
-    if (field.key in mapping) continue;
+    if (chosen.has(field.key)) continue;
     const readable = (name) => !field.reads || !records.length || records.some((rec) => field.reads(rec[name]));
     const hit = field.names.find((name) => present.has(name) && !taken.has(name) && readable(name));
     mapping[field.key] = hit ?? "";
     if (hit) taken.add(hit);
+  }
+  for (const field of BOOK_FIELDS) {
+    if (!field.original || chosen.has(field.key) || TIME_LEFT.some((key) => mapping[key])) continue;
+    const hit = field.original.find((name) => present.has(name) && !taken.has(name));
+    if (!hit) continue;
+    mapping[field.key] = hit;
+    taken.add(hit);
   }
   return mapping;
 }
@@ -1343,7 +1368,7 @@ export function toLoan(rec, brandNames, references = null, shared = null) {
   const problems = [];
   if (!(loan.balance > 0)) problems.push("balance");
   if (!(loan.rate >= MIN_RATE_PCT && loan.rate < 20)) problems.push(t("rate (as a percentage, e.g. 6.89)"));
-  if (!(loan.years > 0)) problems.push("years_left");
+  if (!(loan.years > 0 && loan.years <= MAX_YEARS)) problems.push("years_left");
   if (!loan.purpose) problems.push("purpose");
   if (!loan.repayment) problems.push("repayment");
   if (rec.fixed_until && loan.fixedUntil == null) problems.push(t("fixed_until (a date, e.g. 2027-03-31 or 31/03/2027)"));

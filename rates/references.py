@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import csv
 import html
+import http.client
 import io
 import json
 import re
@@ -387,7 +388,7 @@ def fetch(url: str, get=_get) -> str:
         if e.code not in (404, 410):
             raise Unreadable(f"the site would not give its robots.txt (HTTP {e.code})") from e
         robots = ""
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         raise Unreadable(f"the site's robots.txt could not be fetched ({e})") from e
     if not robots_allow(robots, parts.path or "/"):
         raise Unreadable("the site's robots.txt closes this page to programs")
@@ -396,7 +397,7 @@ def fetch(url: str, get=_get) -> str:
     except urllib.error.HTTPError as e:
         e.close()
         raise Unreadable(f"the site refused (HTTP {e.code})") from e
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         raise Unreadable(f"the page could not be fetched ({e})") from e
     if len(body) > MAX_BYTES:
         raise Unreadable("the page is larger than expected")

@@ -66,6 +66,7 @@ import {
   suggestLenders,
   termLabel,
   tierClosed,
+  tierEnds,
   toLoan,
 } from "../site/compare.mjs";
 
@@ -1798,4 +1799,41 @@ test("site/data/notify.json holds only links the page can use", () => {
   // A link that is filled in must be one the page and the email will use.
   const filled = Object.fromEntries(names.filter((name) => file[name] !== "" && file[name] != null).map((name) => [name, file[name]]));
   assert.deepEqual(notifyLinks(file), filled);
+});
+
+test("csvCell leaves negative numbers as numbers and still guards text", () => {
+  assert.equal(csvCell(-350), "-350");
+  assert.equal(csvCell("-350"), "'-350");
+  assert.equal(csvCell("=1+1"), "'=1+1");
+});
+
+test("a revert rate with a hyphen in its wording is a rate, not a margin", () => {
+  for (const text of ["7.49% p.a. - variable", "7.49 - P&I"]) assert.deepEqual(readRevert(text, 9.33), { rate: 7.49 }, text);
+  assert.equal(readRevert("SVR less 1.20", 9.33).rate, 8.13);
+});
+
+test("tierEnds gives the day that closes a tier, also when only a settle-by date does", () => {
+  const today = new Date(2026, 11, 16);
+  assert.equal(tierEnds({ settle: { by: "2026-12-10" } }), "2026-12-10");
+  assert.equal(tierEnds({ until: "2027-02-28", settle: { by: "2026-12-10", days: 120 } }), "2026-12-10");
+  assert.equal(tierEnds({ settle: { days: 120 } }), null);
+  assert.equal(tierClosed({ settle: { by: "2026-12-10" } }, today), true);
+  assert.equal(tierClosed({ until: "2026-12-16" }, today), false);
+});
+
+test("the time left wins over the original term, and a term in months is not read as years", () => {
+  const read = (header, row) => {
+    const records = parseCsv(`Client,Balance,Rate,Purpose,Repayment,${header}\nA,500000,7,OO,PI,${row}\n`);
+    return toLoan(applyColumns(records, mapColumns(Object.keys(records[0]), {}, records))[0], ["ANZ"]);
+  };
+  assert.equal(read("Loan Term,Months Remaining", "360,240").years, 20);
+  assert.equal(read("Loan Term", "25").years, 25);
+  assert.match(read("Loan Term", "360").error, /years_left/);
+});
+
+test("importReferences puts a lender written under two names together", () => {
+  const text = "lender,product,OO_PI,updated\nNAB,,9.27,2026-12-15\nNational Australia Bank,Base Variable,9.14,2026-12-15\n";
+  const { table } = importReferences(text, ["NATIONAL AUSTRALIA BANK"]);
+  assert.equal(table["NATIONAL AUSTRALIA BANK"].OO_PI, 9.27);
+  assert.equal(table["NATIONAL AUSTRALIA BANK"].products["Base Variable"].OO_PI, 9.14);
 });

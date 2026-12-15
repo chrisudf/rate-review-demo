@@ -1,6 +1,7 @@
 import contextlib
 import io
 import tempfile
+import http.client
 import unittest
 import urllib.error
 from datetime import date
@@ -369,6 +370,12 @@ class FetchTest(unittest.TestCase):
 
         with self.assertRaisesRegex(Unreadable, "timed out"):
             fetch("https://x.example/rates", down)
+
+        def cut_off(url):
+            raise http.client.IncompleteRead(b"<td>")
+
+        with self.assertRaises(Unreadable):  # one bad page must not stop the other lenders
+            fetch("https://x.example/rates", cut_off)
 
         def huge(url):
             return b"" if url.endswith("/robots.txt") else b"x" * (references.MAX_BYTES + 1)
