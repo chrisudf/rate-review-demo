@@ -794,6 +794,11 @@ export const BOOK_FIELDS = [
       "variable_reference_rate", "index_rate"],
   },
   {
+    key: "stay_months", label: "Expected stay (months)",
+    names: ["stay_months", "expected_stay", "expected_stay_months", "months_to_stay", "planned_stay", "planned_stay_months",
+      "stay", "time_to_stay", "expected_months"],
+  },
+  {
     key: "settled", label: "Settlement date",
     names: ["settled", "settlement_date", "settled_date", "date_settled", "settlement", "loan_settlement_date", "funded_date", "drawdown_date"],
   },
@@ -859,6 +864,18 @@ export function applyColumns(records, mapping, { today = new Date() } = {}) {
 }
 
 /**
+ * How long a client is expected to stay with a new lender, in months: "6", "6 months", "18m",
+ * "2 years", "1.5 yrs". Null for a blank, NaN for anything else.
+ */
+export function readStay(text) {
+  const s = String(text ?? "").trim().toLowerCase();
+  if (!s) return null;
+  const hit = s.match(/^(\d+(?:\.\d+)?)\s*(m|mth|mths|mo|mos|month|months|y|yr|yrs|year|years)?$/);
+  if (!hit) return NaN;
+  return parseFloat(hit[1]) * (hit[2]?.startsWith("y") ? 12 : 1);
+}
+
+/**
  * Validate one CSV row into a loan, or return {error}. `references` is the user's table of
  * lenders' reference rates, for a revert rate given as a margin alone.
  */
@@ -877,6 +894,7 @@ export function toLoan(rec, brandNames, references = null) {
     offset: YES.has(squash(rec.offset)), // optional column: the client uses an offset account
     fixedUntil: parseDate(rec.fixed_until), // optional column: last day of a fixed-rate term
     settled: parseDate(rec.settled), // optional column: settlement date of a loan the broker wrote
+    stayMonths: readStay(rec.stay_months), // optional column: how long this client expects to stay with a new lender
     purpose: readPurpose(rec.purpose),
     repayment: readRepayment(rec.repayment),
     type: "VARIABLE",
@@ -900,6 +918,7 @@ export function toLoan(rec, brandNames, references = null) {
     problems.push('revert_rate (a percentage, e.g. 7.49, or the reference rate and the margin, e.g. "8.77 less 1.20")');
   }
   if (reference != null && !(reference >= MIN_RATE_PCT && reference < 20)) problems.push("reference_rate (as a percentage, e.g. 8.77)");
+  if (Number.isNaN(loan.stayMonths)) problems.push('stay_months (months, e.g. 6, or "2 years")');
   if (rec.settled && loan.settled == null) problems.push("settled (a date, e.g. 2025-06-30 or 30/06/2025)");
   if (Number.isNaN(loan.lvr)) loan.lvr = null;
   else if (loan.lvr > 0 && loan.lvr <= 1.5) loan.lvr *= 100; // 0.74 exported for 74%
@@ -962,10 +981,12 @@ export function scanBook(
     const breaking = monthsLeft == null ? null : estimateBreakCost(rows, loan, monthsLeft);
     // A fixed rate ending inside the window is moved when it ends, not today.
     const settleOn = daysLeft != null && daysLeft >= 0 && monthsLeft == null ? loan.fixedUntil : null;
+    // What the file says about this client wins over the figure for the whole book.
+    const stay = loan.stayMonths ?? stayMonths;
     const { best, atLender } = checkLoan(rows, loan, {
       limit: 1,
       settleOn,
-      stayMonths,
+      stayMonths: stay,
       panel,
       fees,
       switchCost,
@@ -1030,7 +1051,7 @@ export function scanBook(
       // What matters at rollover is the rate the loan lands on, not the fixed rate it leaves.
       const revert = rollRate(rows, loan, fees);
       const rolled = revert
-        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel, today, settleOn, stayMonths })
+        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel, today, settleOn, stayMonths: stay })
         : { best, atLender };
       const target = rolled.atLender ?? rolled.best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];

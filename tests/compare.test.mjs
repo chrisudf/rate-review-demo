@@ -31,6 +31,7 @@ import {
   readPurpose,
   readRepayment,
   readRevert,
+  readStay,
   referenceFor,
   repayText,
   resolveLender,
@@ -1252,4 +1253,42 @@ test("a margin alone takes the lender's reference rate from the user's table", (
   assert.deepEqual(scanBook(records, rows, ["Westpac"], { today })[0].revert, { low: 8.2, high: 8.2, count: 1 });
   assert.equal(toLoan(records[0], ["Westpac"], references).revertListed, "2026-12-15");
   assert.equal(toLoan(records[0], ["Westpac"]).revertListed, null);
+});
+
+test("a client's own expected stay wins over the figure for the whole book", () => {
+  assert.equal(readStay("6"), 6);
+  assert.equal(readStay(" 6 months "), 6);
+  assert.equal(readStay("18m"), 18);
+  assert.equal(readStay("2 years"), 24);
+  assert.equal(readStay("1.5 yrs"), 18);
+  assert.equal(readStay("0"), 0);
+  assert.equal(readStay(""), null);
+  assert.equal(readStay(undefined), null);
+  for (const unread of ["soon", "6-12", "selling in March", "-3"]) assert.ok(Number.isNaN(readStay(unread)));
+
+  const rows = [row({ brand: "Half", productId: "h", rate: 6.2 })];
+  const cashback = {
+    [feeKey(rows[0])]: { min: 2000, max: 2000, info: [], open: { min: 2000, max: 2000 }, tiers: [{ amount: 2000, repay: { months: 12, share: 0.5 } }] },
+  };
+  const base = { lender: "", balance: "500000", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const records = [
+    { ...base, client: "selling", stay_months: "6" },
+    { ...base, client: "staying", stay_months: "3 years" },
+    { ...base, client: "unsaid", stay_months: "" },
+    { ...base, client: "no column" },
+    { ...base, client: "unread", stay_months: "soon" },
+  ];
+  const counted = (options) =>
+    Object.fromEntries(scanBook(records, rows, ["Half"], { cashback, ...options }).map((r) => [r.loan.client, r.target?.net.cashback ?? r.status]));
+  // No figure for the book: only the client who said so loses the repayable half.
+  assert.deepEqual(counted({}), { selling: 1000, staying: 2000, unsaid: 2000, "no column": 2000, unread: "error" });
+  // A figure for the book: it applies to the clients the file says nothing about.
+  assert.deepEqual(counted({ stayMonths: 6 }), { selling: 1000, staying: 2000, unsaid: 1000, "no column": 1000, unread: "error" });
+  assert.deepEqual(counted({ stayMonths: 24 }), { selling: 1000, staying: 2000, unsaid: 2000, "no column": 2000, unread: "error" });
+  const [selling, , , , unread] = scanBook(records, rows, ["Half"], { cashback });
+  assert.match(selling.note, /\$1,000 of the cashback not counted/);
+  assert.match(unread.note, /stay_months/);
+
+  const [exported] = parseCsv("Client,Expected Stay\nA,6\n");
+  assert.equal(mapColumns(Object.keys(exported)).stay_months, "expected_stay");
 });

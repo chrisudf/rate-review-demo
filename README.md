@@ -221,6 +221,9 @@ costs to move:
   stay" (the book) is filled in: a stay shorter than the bank's period takes the repayable
   part off the cashback counted (half of it for "50% repayable", all of it where the wording
   gives no share), and the note says how much was left out. Blank, nothing is taken off.
+  A `stay_months` column in the book (`6`, `18 months`, `2 years`) says it for one client
+  and wins over "Clients stay" for that row: a client who is selling in six months can be
+  marked without changing the rest of the book.
 
 A reprice at the current lender has no switching cost and earns no cashback. Neither does a
 move to another brand of the same banking group: it is a full refinance, with its switching
