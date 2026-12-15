@@ -6,8 +6,9 @@
 
 The file being replaced is read first: comparing it with the new rates shows which lenders
 moved their variable rates together since (see rates/moves.py), and its record of earlier
-moves is carried into the new file. The last variable rates of a lender that could not be
-reached are held in the file too, so a move is still seen when the lender is back.
+moves is carried into the new file. The last variable rates of products that could not be
+fetched (the lender was down, or failed on single products) are held in the file too, so a
+move is still seen when they are back.
 """
 
 from __future__ import annotations
@@ -58,7 +59,7 @@ def build(raw: list[dict], fetched_at: str, previous: dict | None = None) -> dic
         )
     since = previous.get("fetchedAt") if previous else None
     since = since[:10] if isinstance(since, str) else None
-    # A lender the build before could not reach is compared with the rates held for it.
+    # Products the build before could not fetch are compared with the rates held for them.
     old_rows, held_days = earlier_rows(previous)
     moves = merge_moves(
         previous.get("moves") if previous else None,
@@ -67,8 +68,9 @@ def build(raw: list[dict], fetched_at: str, previous: dict | None = None) -> dic
         since,
         since_by=held_days,
     )
-    unreachable = {entry["brand"] for entry in raw if entry.get("error")}
-    held = hold_rates(previous, rows, unreachable, fetched_at[:10])
+    # Lenders whose fetch had an error, with the products that were fetched all the same.
+    failed = {entry["brand"]: {product.get("productId") for product in entry["products"]} for entry in raw if entry.get("error")}
+    held = hold_rates(previous, failed, fetched_at[:10])
     return {
         "fetchedAt": fetched_at,
         "source": "Consumer Data Right public product reference data",
@@ -136,7 +138,8 @@ def main(argv: list[str] | None = None) -> int:
     elif moved:
         print(f"moved their variable rates together ({len(moved)}): {', '.join(moved)}", file=sys.stderr)
     if data["held"]:
-        print(f"holding the last variable rates of ({len(data['held'])}): {', '.join(data['held'])}", file=sys.stderr)
+        names = [f"{brand} ({len({rate['productId'] for rate in entry['rows']})})" for brand, entry in data["held"].items()]
+        print(f"holding the last variable rates of products not fetched at ({len(names)}): {', '.join(names)}", file=sys.stderr)
     return 0
 
 

@@ -205,13 +205,15 @@ for new customers; a lender can move them all and leave its reference rate alone
 the reference rate and absorb it in the discounts. The record starts empty and fills from
 the first refresh after this is merged.
 
-A lender that cannot be reached has no rates that week, so there would be nothing to compare
-when it comes back. The build keeps that lender's last variable rates in `rates.json` under
-`held`, with the day they were seen, and compares against them when the lender returns; the
-move is then recorded with that earlier day as `since` ("15 Dec 2026 to 5 Jan 2027" in the
-list). Rates are held only for a lender whose fetch failed, not for one that withdrew its
-products, and for at most 180 days (`HOLD_DAYS`). The page does not use held rates: a
-lender that is down still has no rows to compare a loan with.
+A lender that cannot be reached has no rates that week, and one whose server fails on
+single products is missing those, so there would be nothing to compare when they come back.
+The build keeps the last variable rates of every product it could not fetch in `rates.json`
+under `held`, with the day they were seen, and compares against them when the product
+returns; the move is then recorded with that earlier day as `since` ("15 Dec 2026 to 5 Jan
+2027" in the list). Rates are held only where the lender's fetch had an error: a product
+missing from a lender that answered cleanly was withdrawn, and is dropped. They are held
+for at most 180 days (`HOLD_DAYS`). The page does not use held rates: a product that could
+not be fetched still has no rows to compare a loan with.
 
 #### Break cost estimate
 

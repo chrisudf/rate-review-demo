@@ -6,9 +6,10 @@ is the sign that its reference rate moved too. A repricing of one product, or of
 discount for new customers, changes some rates and leaves the rest alone: that is not
 recorded. The record is a hint to go and check the reference rate, never the rate itself.
 
-A lender that cannot be reached has no rates in that build, so there would be nothing to
-compare when it comes back. Its variable rates from the last build that had them are held
-in rates.json until then (see hold_rates), and the comparison is made against those.
+A lender that cannot be reached has no rates in that build, and one that fails on single
+products is missing those, so there would be nothing to compare when they come back. The
+variable rates of every product that could not be fetched are held in rates.json from the
+last build that had them (see hold_rates), and the comparison is made against those.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ MIN_ROWS = 3
 MIN_SHARE = 0.5
 # How long a move stays in rates.json.
 KEEP_DAYS = 730
-# How long the rates of a lender that cannot be reached are held for comparison.
+# How long the rates of a product that cannot be fetched are held for comparison.
 HOLD_DAYS = 180
 # What a held rate keeps: enough to match it again, and the rate.
 HELD_FIELDS = ("productId", "purpose", "repayment", "lvrMin", "lvrMax", "balMin", "balMax", "rate")
@@ -107,52 +108,84 @@ def _day(text) -> date | None:
         return None
 
 
-def _with_variable(rows: list[dict]) -> set[str]:
-    return {row.get("brand") for row in rows if row.get("type") == "VARIABLE"}
+def _products(rows: list[dict]) -> set[tuple]:
+    """(brand, productId) of every product with a variable rate in `rows`."""
+    return {(row.get("brand"), row.get("productId")) for row in rows if isinstance(row, dict) and row.get("type") == "VARIABLE"}
+
+
+def _held(previous: dict) -> list[tuple[str, dict, str]]:
+    """What a build was holding, as (brand, rate, day last seen). Anything unreadable is left out.
+
+    A rate carries its own day when it was seen later than the lender's entry says.
+    """
+    out = []
+    held = previous.get("held")
+    for brand, entry in held.items() if isinstance(held, dict) else []:
+        if not isinstance(entry, dict) or _day(entry.get("on")) is None:
+            continue
+        for rate in entry.get("rows") or []:
+            if isinstance(rate, dict):
+                seen = rate["on"] if _day(rate.get("on")) is not None else entry["on"]
+                out.append((brand, {field: rate.get(field) for field in HELD_FIELDS}, seen))
+    return out
 
 
 def earlier_rows(previous: dict | None) -> tuple[list[dict], dict[str, str]]:
     """What a build is compared with: (rows, {brand: day}).
 
-    The rows are the build before's, plus the rates it was holding for lenders it had no
-    variable rates for. The days are when those held rates were last seen, by lender.
+    The rows are the build before's, plus the rates it was holding for products it had no
+    variable rate for. The days are the earliest day those held rates were seen, by lender.
     """
     if not previous:
         return [], {}
     rows = [row for row in previous.get("rows") or [] if isinstance(row, dict)]
-    present = _with_variable(rows)
+    present = _products(rows)
     days: dict[str, str] = {}
-    held = previous.get("held")
-    for brand, entry in held.items() if isinstance(held, dict) else []:
-        if brand in present or not isinstance(entry, dict) or _day(entry.get("on")) is None:
-            continue
-        kept = [r for r in entry.get("rows") or [] if isinstance(r, dict)]
-        if kept:
-            rows += [{**r, "brand": brand, "type": "VARIABLE"} for r in kept]
-            days[brand] = entry["on"]
+    for brand, rate, seen in _held(previous):
+        if (brand, rate.get("productId")) in present:
+            continue  # the product was fetched again: its held rates are out of date
+        rows.append({**rate, "brand": brand, "type": "VARIABLE"})
+        days[brand] = min(seen, days.get(brand, seen))
     return rows, days
 
 
-def hold_rates(previous: dict | None, new_rows: list[dict], unreachable, on: str, keep_days: int = HOLD_DAYS) -> dict:
-    """The rates to hold in this build: {brand: {"on": day last seen, "rows": [...]}}.
+def hold_rates(previous: dict | None, failed: dict[str, set], on: str, keep_days: int = HOLD_DAYS) -> dict:
+    """The rates to hold in this build: {brand: {"on": day, "rows": [...]}}.
 
-    For each lender in `unreachable` (the fetch failed) with no variable rates in
-    `new_rows`: its variable rates from the build before, or the ones that build was
-    already holding, with the day they were seen. A lender that is back, one that never had
-    rates, and one not seen for more than `keep_days` are not held. A lender with no error
-    and no rates has withdrawn them, and is not held either.
+    `failed` is the lenders whose fetch had an error, each with the ids of the products
+    that were fetched all the same: none when the lender could not be reached, some when
+    single products failed. For those lenders, the variable rates of every product that was
+    not fetched are held: the ones in the build before, and the ones it was already holding,
+    each with the day it was last seen. `on` in the entry is the earliest of those days; a
+    rate seen later carries its own.
+
+    Not held: a product that was fetched (whatever it now lists), anything from a lender
+    with no error (a product missing there was withdrawn), and rates not seen for more
+    than `keep_days`.
     """
-    rows, days = earlier_rows(previous)
-    fetched = previous.get("fetchedAt") if previous else None
+    if not previous:
+        return {}
+    fetched = previous.get("fetchedAt")
     before = fetched[:10] if isinstance(fetched, str) else None
-    today, present = _day(on), _with_variable(new_rows)
-    out = {}
-    for brand in sorted(set(unreachable) - present):
-        seen = days.get(brand, before)
-        last = [row for row in rows if row.get("brand") == brand and row.get("type") == "VARIABLE"]
-        if not last or _day(seen) is None or today is None or (today - _day(seen)).days > keep_days:
+    last = [
+        (row.get("brand"), {field: row.get(field) for field in HELD_FIELDS}, before)
+        for row in previous.get("rows") or []
+        if isinstance(row, dict) and row.get("type") == "VARIABLE"
+    ]
+    present = {(brand, rate.get("productId")) for brand, rate, _ in last}
+    last += [item for item in _held(previous) if (item[0], item[1].get("productId")) not in present]
+    today = _day(on)
+    kept: dict[str, list[tuple[dict, str]]] = {}
+    for brand, rate, seen in last:
+        if brand not in failed or rate.get("productId") in failed[brand]:
             continue
-        out[brand] = {"on": seen, "rows": [{field: row.get(field) for field in HELD_FIELDS} for row in last]}
+        if today is None or _day(seen) is None or (today - _day(seen)).days > keep_days:
+            continue
+        kept.setdefault(brand, []).append((rate, seen))
+    out = {}
+    for brand in sorted(kept):
+        first = min(seen for _, seen in kept[brand])
+        out[brand] = {"on": first, "rows": [rate if seen == first else {**rate, "on": seen} for rate, seen in kept[brand]]}
     return out
 
 
