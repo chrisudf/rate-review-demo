@@ -132,6 +132,31 @@ export function savings(loan, offerRate) {
   return { monthly: now - then, annual: (now - then) * 12, gap: loan.rate - offerRate };
 }
 
+/** Key of a product in the data's `fees` map. Product ids repeat across white-label brands. */
+export const feeKey = (row) => `${row.brand}|${row.productId}`;
+
+/**
+ * What a move saves once fees are counted.
+ *  monthly:          repayment saving per month, from `savings`.
+ *  fees:             the target product's {upfront, annual}, or null when the lender publishes none.
+ *  switchCost:       leaving the old lender plus government charges; paid only when the lender changes.
+ *  currentAnnualFee: what the loan costs to keep today.
+ * breakEvenMonths is Infinity when the yearly fees eat the whole saving.
+ */
+export function netSavings(monthly, fees, { switchCost = 0, currentAnnualFee = 0, sameLender = false } = {}) {
+  const annualFee = fees?.annual ?? 0;
+  const upfront = sameLender ? 0 : switchCost + (fees?.upfront ?? 0);
+  const netMonthly = monthly - (annualFee - currentAnnualFee) / 12;
+  return {
+    upfront,
+    annualFee,
+    netMonthly,
+    firstYear: netMonthly * 12 - upfront,
+    breakEvenMonths: netMonthly > 0 ? upfront / netMonthly : Infinity,
+    feesKnown: fees != null,
+  };
+}
+
 /**
  * What one lender offers for this loan: its cheapest variable products (one row per product)
  * and its cheapest fixed rate for each term, shortest term first.
@@ -156,14 +181,20 @@ export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
  * `panel` limits the market offers; the current lender is always checked, on the panel or not,
  * because a repricing ask needs no accreditation.
  */
-export function checkLoan(rows, loan, { limit = 10, panel = null } = {}) {
-  const offers = bestOffers(rows, loan, { limit, panel }).map((row) => ({ row, ...savings(loan, row.rate) }));
-  const lenderRow = loan.lender ? bestOffers(rows, loan, { limit: 1, brand: loan.lender })[0] : null;
-  return {
-    offers,
-    best: offers[0] ?? null,
-    atLender: lenderRow ? { row: lenderRow, ...savings(loan, lenderRow.rate) } : null,
+export function checkLoan(rows, loan, { limit = 10, panel = null, fees = null, switchCost = 0 } = {}) {
+  // `fees` is the data's fee map; `loan.annualFee` is what the loan costs to keep today.
+  const offer = (row) => {
+    const gross = savings(loan, row.rate);
+    const net = netSavings(gross.monthly, fees?.[feeKey(row)] ?? null, {
+      switchCost,
+      currentAnnualFee: loan.annualFee || 0,
+      sameLender: row.brand === loan.lender,
+    });
+    return { row, ...gross, net };
   };
+  const offers = bestOffers(rows, loan, { limit, panel }).map(offer);
+  const lenderRow = loan.lender ? bestOffers(rows, loan, { limit: 1, brand: loan.lender })[0] : null;
+  return { offers, best: offers[0] ?? null, atLender: lenderRow ? offer(lenderRow) : null };
 }
 
 // Keys are squashed: lower case, punctuation and runs of spaces -> one space ("Owner-Occupied" -> "owner occupied").
@@ -248,6 +279,7 @@ export function toLoan(rec, brandNames) {
     rate: num(rec.rate),
     years: num(rec.years_left ?? rec.years),
     lvr: num(rec.lvr),
+    annualFee: num(rec.annual_fee) || 0, // optional column: package or service fees paid today
     purpose: PURPOSES[squash(rec.purpose)] ?? null,
     repayment: REPAYMENTS[squash(rec.repayment)] ?? null,
     type: "VARIABLE",
@@ -267,12 +299,13 @@ export function toLoan(rec, brandNames) {
  *  - "Ask lender to reprice": their own lender publishes a rate at least `threshold` lower.
  *  - "Refinance candidate":   only another lender is at least `threshold` lower.
  * With a `panel`, refinance targets come from panel lenders only; repricing is unaffected.
+ * The flag is decided on the rate gap alone; `target.net` then says what is left after fees.
  */
-export function scanBook(records, rows, brandNames, { threshold = 0.25, panel = null } = {}) {
+export function scanBook(records, rows, brandNames, { threshold = 0.25, panel = null, fees = null, switchCost = 0 } = {}) {
   const results = records.map((rec) => {
     const loan = toLoan(rec, brandNames);
     if (loan.error) return { loan, status: "error", note: loan.error, annual: 0 };
-    const { best, atLender } = checkLoan(rows, loan, { limit: 1, panel });
+    const { best, atLender } = checkLoan(rows, loan, { limit: 1, panel, fees, switchCost });
     if (!best && !atLender) {
       const note = panel ? "no matching published rate on the panel" : "no matching published rate";
       return { loan, status: "none", note, annual: 0 };
@@ -289,6 +322,13 @@ export function scanBook(records, rows, brandNames, { threshold = 0.25, panel = 
     if (loan.lenderInput && !loan.lender) notes.push(`no published rates for "${loan.lenderInput}" in this data`);
     // Without an LVR every tier matches, so the target may be a low-LVR rate the client can't get.
     if (loan.lvr == null && status !== "ok") notes.push("LVR unknown: target assumes the best LVR tier");
+    if (status === "refinance" && target.net.firstYear < 0) {
+      notes.push(
+        target.net.breakEvenMonths === Infinity
+          ? "yearly fees outweigh the lower rate"
+          : `costs take ${Math.ceil(target.net.breakEvenMonths)} months to recover`,
+      );
+    }
     const note = notes.join("; ");
     return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, note };
   });

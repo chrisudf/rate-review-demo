@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import {
   bestOffers,
   checkLoan,
+  feeKey,
   lenderDeals,
   matches,
   monthlyRepayment,
+  netSavings,
   parseCsv,
   resolveLender,
   scanBook,
@@ -249,4 +251,65 @@ test("scanBook takes refinance targets from the panel only", () => {
   const [none] = scanBook([{ ...base, client: "c", lender: "", rate: "7.4" }], rows, brands, { panel: new Set() });
   assert.equal(none.status, "none");
   assert.match(none.note, /panel/);
+});
+
+test("netSavings counts switching costs, lender fees and the fee already paid", () => {
+  // $200/month saved; $800 to leave plus $400 set-up; $360/year in fees at the new lender.
+  const net = netSavings(200, { upfront: 400, annual: 360 }, { switchCost: 800 });
+  assert.equal(net.upfront, 1200);
+  assert.equal(net.netMonthly, 170);
+  assert.equal(net.firstYear, 170 * 12 - 1200);
+  assert.ok(Math.abs(net.breakEvenMonths - 1200 / 170) < 1e-9);
+  assert.equal(net.feesKnown, true);
+  // The client already pays a $395 package fee: moving to a no-fee product saves that too.
+  assert.equal(netSavings(100, { upfront: 0, annual: 0 }, { currentAnnualFee: 395 }).firstYear, 1200 + 395);
+  // Same lender: nothing to pay to switch, the yearly fee still counts.
+  const reprice = netSavings(200, { upfront: 400, annual: 360 }, { switchCost: 800, sameLender: true });
+  assert.equal(reprice.upfront, 0);
+  assert.equal(reprice.firstYear, 170 * 12);
+  assert.equal(reprice.breakEvenMonths, 0);
+  // Yearly fees eat the saving: it never pays back.
+  assert.equal(netSavings(20, { upfront: 0, annual: 395 }, { switchCost: 800 }).breakEvenMonths, Infinity);
+  // No published fee list: switching costs still count, and the gap is flagged.
+  const unknown = netSavings(200, null, { switchCost: 800 });
+  assert.equal(unknown.firstYear, 2400 - 800);
+  assert.equal(unknown.feesKnown, false);
+});
+
+test("checkLoan nets each offer, and treats the current lender as a reprice", () => {
+  const rows = [
+    row({ brand: "Westpac", productId: "w", rate: 6.6 }),
+    row({ brand: "Other", productId: "o", rate: 6.2 }),
+  ];
+  const fees = { [feeKey(rows[0])]: { upfront: 600, annual: 0 }, [feeKey(rows[1])]: { upfront: 300, annual: 120 } };
+  const loan = { ...profile, rate: 7.0, years: 25, lender: "Westpac", annualFee: 0 };
+  const res = checkLoan(rows, loan, { fees, switchCost: 800 });
+  assert.equal(res.best.net.upfront, 1100);
+  assert.ok(Math.abs(res.best.net.firstYear - (res.best.annual - 120 - 1100)) < 1e-6);
+  assert.equal(res.atLender.net.upfront, 0);
+  assert.ok(Math.abs(res.atLender.net.firstYear - res.atLender.annual) < 1e-6);
+  // Without a fee map (older data file) the gross figures are unchanged and nothing throws.
+  const plain = checkLoan(rows, loan);
+  assert.equal(plain.best.net.feesKnown, false);
+  assert.ok(Math.abs(plain.best.net.firstYear - plain.best.annual) < 1e-6);
+});
+
+test("scanBook reads annual_fee and notes a refinance that costs more than it saves", () => {
+  const rows = [row({ brand: "Cheap Bank", productId: "c", rate: 6.5 })];
+  const fees = { [feeKey(rows[0])]: { upfront: 600, annual: 395 } };
+  const base = { lender: "", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const book = [
+    { ...base, client: "small", balance: "60000", rate: "6.8" },
+    { ...base, client: "slow", balance: "200000", rate: "7.0" },
+    { ...base, client: "worth it", balance: "900000", rate: "7.2" },
+    { ...base, client: "pays a package fee", balance: "60000", rate: "6.8", annual_fee: "$395" },
+  ];
+  const out = Object.fromEntries(scanBook(book, rows, ["Cheap Bank"], { fees, switchCost: 800 }).map((r) => [r.loan.client, r]));
+  assert.equal(out.small.status, "refinance"); // the flag is the rate gap; the note carries the cost
+  assert.match(out.small.note, /yearly fees outweigh/);
+  assert.match(out.slow.note, /months to recover/);
+  assert.equal(out["worth it"].note, "");
+  assert.ok(out["worth it"].target.net.firstYear > 0);
+  assert.equal(out["pays a package fee"].loan.annualFee, 395);
+  assert.match(out["pays a package fee"].note, /months to recover/);
 });

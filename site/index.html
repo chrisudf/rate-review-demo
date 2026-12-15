@@ -67,7 +67,18 @@
           <label class="wide">Current lender (optional)
             <select name="lender" id="lender-select"><option value="">—</option></select>
           </label>
+          <label>Current fees ($ a year)
+            <input name="annualFee" type="number" step="1" min="0" value="0" />
+          </label>
+          <label>Switching costs ($)
+            <input name="switchCost" id="switch-cost" type="number" step="50" min="0" value="800" />
+          </label>
         </form>
+        <p class="muted">
+          Switching costs are what it takes to leave the current lender: its discharge fee plus
+          government registration fees. $800 is a placeholder, so enter your own figure. The new
+          lender's published set-up and yearly fees are added from the data.
+        </p>
 
         <section class="finder" aria-labelledby="finder-title">
           <h2 id="finder-title">Best deal at one lender</h2>
@@ -107,6 +118,9 @@
                 <th class="num">Comparison</th>
                 <th class="num">Repayment / mth</th>
                 <th class="num">Saving / mth</th>
+                <th class="num">Lender fees</th>
+                <th class="num">Net first year</th>
+                <th class="num">Break-even</th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -117,13 +131,17 @@
       <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" hidden>
         <p>
           Upload a CSV of variable-rate loans. The file is read in your browser and never uploaded.
-          Columns: <code>client, lender, balance, rate, years_left, lvr, purpose, repayment</code>.
+          Columns: <code>client, lender, balance, rate, years_left, lvr, purpose, repayment</code>,
+          and optionally <code>annual_fee</code> (package or service fees the client pays today).
         </p>
         <div class="actions">
           <label class="button">Choose CSV<input type="file" id="book-file" accept=".csv,text/csv" hidden /></label>
           <button type="button" id="load-sample">Load sample book</button>
           <label class="inline">Flag when cheaper by at least
             <input type="number" id="threshold" value="0.25" step="0.05" min="0" max="3" /> %
+          </label>
+          <label class="inline">Switching costs $
+            <input type="number" id="book-switch-cost" value="800" step="50" min="0" />
           </label>
           <button type="button" id="download" disabled>Download results</button>
         </div>
@@ -140,6 +158,8 @@
                 <th>Target</th>
                 <th class="num">Target rate</th>
                 <th class="num">Saving / yr</th>
+                <th class="num">Net first yr</th>
+                <th class="num">Break-even</th>
               </tr>
             </thead>
             <tbody></tbody>

@@ -1,6 +1,7 @@
 import {
   checkLoan,
   displayName,
+  feeKey,
   lenderDeals,
   monthlyRepayment,
   parseCsv,
@@ -37,6 +38,28 @@ function productCell(row) {
     : row.product;
 }
 
+// ---------- fees ----------
+
+const switchCost = () => Math.max(0, parseFloat($("#switch-cost").value) || 0);
+
+/** A product's published set-up and yearly fees; the tooltip names the fees that were counted. */
+function feesCell(row) {
+  // A data file from before fees were collected has no fee map at all; the footer says so.
+  if (!DATA.fees) return el("td", { class: "num" }, "—");
+  const fees = DATA.fees[feeKey(row)];
+  if (!fees) return el("td", { class: "num", title: "No fee list is published for this product." }, "not published");
+  const text = `${money.format(fees.upfront)}${fees.more ? "+" : ""}${fees.annual ? ` + ${money.format(fees.annual)}/yr` : ""}`;
+  const lines = fees.items.map(([name, amount, kind]) => `${name}: ${money.format(amount)}${kind === "yearly" ? " a year" : ""}`);
+  if (fees.more) lines.push("Plus a fee with no fixed amount published.");
+  return el("td", { class: "num", title: lines.join("\n") || "No set-up or yearly fee listed." }, text);
+}
+
+function breakEven(net, sameLender) {
+  if (sameLender) return "—"; // a reprice has nothing to recover
+  if (net.breakEvenMonths === Infinity) return "never";
+  return net.upfront > 0 ? `${Math.ceil(net.breakEvenMonths)} mths` : "at once";
+}
+
 // ---------- one loan ----------
 
 function readLoan() {
@@ -49,6 +72,7 @@ function readLoan() {
     purpose: f.get("purpose"),
     repayment: f.get("repayment"),
     lender: f.get("lender") || null,
+    annualFee: Math.max(0, parseFloat(f.get("annualFee")) || 0),
     type: "VARIABLE",
   };
 }
@@ -62,7 +86,8 @@ function renderCheck() {
     summary.replaceChildren(el("p", {}, "Fill in rate, balance, years and LVR."));
     return;
   }
-  const { offers, best, atLender } = checkLoan(DATA.rows, loan, { limit: 12, panel: PANEL });
+  const costs = { fees: DATA.fees, switchCost: switchCost() };
+  const { offers, best, atLender } = checkLoan(DATA.rows, loan, { limit: 12, panel: PANEL, ...costs });
   const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
   const onPanel = PANEL ? " on your panel" : "";
   const parts = [];
@@ -82,6 +107,21 @@ function renderCheck() {
         `, about ${money.format(best.monthly)}/month or ${money.format(best.annual)}/year.`,
       ),
     );
+    const net = best.net;
+    const unknown = net.feesKnown || !DATA.fees ? "" : " The lender publishes no fee list for this product.";
+    parts.push(
+      el(
+        "p",
+        {},
+        net.breakEvenMonths === Infinity
+          ? `After fees there is no saving: that product's ${money.format(net.annualFee)}/year in fees outweighs the lower rate.`
+          : `After fees: ${money.format(net.firstYear)} in the first year` +
+              (net.upfront > 0
+                ? `; the ${money.format(net.upfront)} it costs to switch is recovered in ${Math.ceil(net.breakEvenMonths)} months.`
+                : "."),
+        unknown,
+      ),
+    );
   }
   if (loan.lender) {
     parts.push(
@@ -90,7 +130,10 @@ function renderCheck() {
             "p",
             {},
             `Best published rate at ${displayName(loan.lender)} for this loan: ${pct(atLender.row.rate)} (${atLender.row.product})`,
-            atLender.gap > 0 ? ` — worth asking them to reprice (${money.format(atLender.annual)}/year).` : ".",
+            atLender.gap > 0
+              ? ` — worth asking them to reprice (${money.format(atLender.annual)}/year` +
+                  (atLender.net.annualFee > loan.annualFee ? `; that product charges ${money.format(atLender.net.annualFee)}/year in fees).` : ").")
+              : ".",
           )
         : el("p", {}, `${displayName(loan.lender)} publishes no matching variable rate.`),
     );
@@ -108,6 +151,9 @@ function renderCheck() {
       el("td", { class: "num" }, pct(o.row.comparisonRate)),
       el("td", { class: "num" }, money.format(now - o.monthly)),
       el("td", { class: `num ${o.monthly > 0 ? "save" : ""}` }, o.monthly > 0 ? money.format(o.monthly) : "—"),
+      feesCell(o.row),
+      el("td", { class: `num ${o.net.firstYear > 0 ? "save" : ""}` }, money.format(o.net.firstYear)),
+      el("td", { class: "num" }, breakEven(o.net, o.row.brand === loan.lender)),
     );
     body.append(tr);
   }
@@ -342,7 +388,7 @@ const STATUS = {
 
 function renderBook(records) {
   const threshold = parseFloat($("#threshold").value) || 0;
-  lastScan = scanBook(records, DATA.rows, BRANDS, { threshold, panel: PANEL });
+  lastScan = scanBook(records, DATA.rows, BRANDS, { threshold, panel: PANEL, fees: DATA.fees, switchCost: switchCost() });
   const body = $("#book tbody");
   body.replaceChildren();
   for (const r of lastScan) {
@@ -360,6 +406,8 @@ function renderBook(records) {
         el("td", {}, target ? `${displayName(target.row.brand)} · ${target.row.product}` : ""),
         el("td", { class: "num" }, target ? pct(target.row.rate) : ""),
         el("td", { class: "num save" }, r.annual > 0 ? money.format(r.annual) : ""),
+        el("td", { class: "num" }, target ? money.format(target.net.firstYear) : ""),
+        el("td", { class: "num" }, target ? breakEven(target.net, r.status === "reprice") : ""),
       ),
     );
   }
@@ -367,6 +415,8 @@ function renderBook(records) {
   const reprice = flagged.filter((r) => r.status === "reprice").length;
   const total = flagged.reduce((s, r) => s + r.annual, 0);
   const errors = lastScan.filter((r) => r.status === "error").length;
+  const refi = flagged.filter((r) => r.status === "refinance");
+  const refiNet = refi.reduce((s, r) => s + r.target.net.firstYear, 0);
   $("#book-summary").replaceChildren(
     el(
       "p",
@@ -374,6 +424,14 @@ function renderBook(records) {
       `${flagged.length} of ${lastScan.length} clients pay at least ${threshold.toFixed(2)}% more than a published rate${PANEL ? " at their lender or on your panel" : ""}`,
       flagged.length ? ` — ${money.format(total)}/year in total. ${reprice} can start with a repricing request to their current lender.` : ".",
     ),
+    refi.length
+      ? el(
+          "p",
+          {},
+          `After lender fees and ${money.format(switchCost())} switching costs each, the ${refi.length} refinance ` +
+            `candidate${refi.length === 1 ? "" : "s"} net ${money.format(refiNet)} in the first year.`,
+        )
+      : "",
     errors ? el("p", { class: "muted" }, `${errors} row(s) need fixing; see "Fix row".`) : "",
   );
   $("#download").disabled = !lastScan.length;
@@ -386,8 +444,20 @@ function csvCell(v) {
   return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
+/** Fee and net columns of the results CSV; blank where they do not apply or are not published. */
+function netCells(r, target) {
+  if (!target) return ["", "", "", ""];
+  const fees = DATA.fees?.[feeKey(target.row)];
+  const net = target.net;
+  const months = r.status === "reprice" ? "" : net.breakEvenMonths === Infinity ? "never" : Math.ceil(net.breakEvenMonths);
+  return [fees ? fees.upfront : "", fees ? fees.annual : "", Math.round(net.firstYear), months];
+}
+
 function downloadResults() {
-  const head = ["client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year", "note"];
+  const head = [
+    "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
+    "lender_fees_upfront", "lender_fees_per_year", "net_first_year", "break_even_months", "note",
+  ];
   const lines = [head.join(",")];
   for (const r of lastScan) {
     const t = r.status === "reprice" || r.status === "refinance" ? r.target : null;
@@ -402,6 +472,7 @@ function downloadResults() {
         t ? t.row.product : "",
         t ? t.row.rate : "",
         r.annual ? Math.round(r.annual) : "",
+        ...netCells(r, t),
         r.note ?? "",
       ]
         .map(csvCell)
@@ -469,6 +540,20 @@ async function init() {
     await loadBook(await (await fetch("sample-book.csv")).text());
   });
   $("#threshold").addEventListener("input", () => lastRecords && renderBook(lastRecords));
+  // One switching cost, shown on both tabs.
+  $("#book-switch-cost").value = $("#switch-cost").value;
+  $("#switch-cost").addEventListener("input", (e) => {
+    $("#book-switch-cost").value = e.target.value;
+    if (lastRecords) renderBook(lastRecords);
+  });
+  $("#book-switch-cost").addEventListener("input", (e) => {
+    $("#switch-cost").value = e.target.value;
+    renderCheck();
+    if (lastRecords) renderBook(lastRecords);
+  });
+  if (!DATA.fees) {
+    $("#coverage").textContent += " Lender fees are not in this data yet, so net figures count switching costs only.";
+  }
   $("#download").addEventListener("click", downloadResults);
   renderCheck();
 }

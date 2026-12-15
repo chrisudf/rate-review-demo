@@ -14,16 +14,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cdr
-from .normalize import product_rows
+from .normalize import fee_key, product_fees, product_rows
 
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "site" / "data" / "rates.json"
 
 
 def build(raw: list[dict], fetched_at: str) -> dict:
     """raw = [{"brand": name, "error": str|None, "products": [product detail, ...]}, ...]"""
-    rows, brands = [], []
+    rows, brands, fees = [], [], {}
     for entry in sorted(raw, key=lambda e: e["brand"].lower()):
-        brand_rows = [row for product in entry["products"] for row in product_rows(entry["brand"], product)]
+        brand_rows = []
+        for product in entry["products"]:
+            product_rate_rows = product_rows(entry["brand"], product)
+            brand_rows += product_rate_rows
+            # Fees only for products that have a rate to show.
+            if product_rate_rows and (product_fee := product_fees(product)) is not None:
+                fees[fee_key(entry["brand"], product.get("productId"))] = product_fee
         rows += brand_rows
         brands.append(
             {
@@ -37,6 +43,7 @@ def build(raw: list[dict], fetched_at: str) -> dict:
         "fetchedAt": fetched_at,
         "source": "Consumer Data Right public product reference data",
         "brands": brands,
+        "fees": fees,
         "rows": rows,
     }
 

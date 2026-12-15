@@ -7,11 +7,13 @@ It compares a variable home-loan rate with every rate lenders publish through th
 
 - **Check one loan**: enter rate, balance, years left, LVR, purpose and repayment type. See the
   lowest matching published rates, the best rate at the client's current lender (a repricing
-  ask), and the saving per month and year.
+  ask), and the saving per month and year. Each offer also shows the lender's published fees,
+  what is left in the first year after fees, and how many months the move takes to pay back.
 - **Scan a client book**: load a CSV of variable-rate loans. Each client is marked
   *Ask lender to reprice* (their own lender publishes a rate at least the threshold lower),
-  *Refinance candidate* (only another lender does) or *OK*, sorted by annual saving. The file is
-  read in the browser and never uploaded. Results download as CSV.
+  *Refinance candidate* (only another lender does) or *OK*, sorted by annual saving, with the
+  net first-year figure and break-even beside it. The file is read in the browser and never
+  uploaded. Results download as CSV.
 
 ## How the data works
 
@@ -27,7 +29,11 @@ It compares a variable home-loan rate with every rate lenders publish through th
    comparison for an ordinary refinance: bridging, construction, lines of credit, green or
    upgrade top-ups, scheme and member-group loans (veterans, defence, essential workers),
    revert rates on fixed products, and rows where the name contradicts the fields.
-3. `build.py` writes `site/data/rates.json`.
+3. `normalize.py` also picks, from each product's fee list, the fees every new borrower pays:
+   one set-up fee of each kind (application or establishment, settlement, legal or documents)
+   and the dearest yearly fee (package, service, account keeping). Fees that depend on what the
+   borrower does (late payment, progress draws, rate lock, offset, valuation) are left out.
+4. `build.py` writes `site/data/rates.json`.
 
 ```
 python -m rates.build                       # fetch every lender (about 3 minutes)
@@ -47,6 +53,21 @@ Lenders without usable data are still listed, marked "no rates", so a search exp
 loans with: the lowest-rate table and the book scan's refinance candidates then come from those
 lenders only. A client's current lender is always checked for a repricing ask, on the panel or
 not. The choice is kept in the browser (`localStorage`); nothing is sent anywhere.
+
+### Net saving
+
+The saving after fees is the repayment saving, less the difference in yearly fees, less what it
+costs to move:
+
+- **Lender fees** come from the data (hover a fee to see which ones were counted; `$350+` means
+  a fee with no fixed amount, usually legal costs "at cost").
+- **Switching costs** are typed in: the current lender's discharge fee plus government
+  registration fees. The $800 default is a placeholder, not a quote.
+- **Current fees** are what the client pays each year today (`annual_fee` in the CSV), so
+  leaving a packaged loan for a no-fee one counts in the move's favour.
+
+A reprice at the current lender has no switching cost. The book scan still flags on the rate
+gap alone; a candidate whose first year is negative after fees gets a note saying so.
 
 ### Weekly refresh
 
@@ -78,5 +99,8 @@ node --test tests/compare.test.mjs
   published, which is exactly why the repricing ask is worth making.
 - The exclusion rules are name heuristics. Some products open only to members of a group may
   remain, so check eligibility, fees and package costs before acting.
+- Fees are picked by name, like the exclusions, and are an estimate: package fees are counted
+  even where the package is optional, valuation and LMI are not counted, and cashbacks are
+  ignored. A data file built before fees were collected shows switching costs only.
 - Variable rates only in the book scan; fixed-rate expiries are not tracked yet.
 - Not credit assistance or advice.

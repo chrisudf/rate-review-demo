@@ -1,7 +1,7 @@
 import unittest
 
 from rates.build import build
-from rates.normalize import duration_months, excluded_product, name_lvr, product_rows
+from rates.normalize import duration_months, excluded_product, fee_key, name_lvr, product_fees, product_rows
 
 
 def rate(**overrides):
@@ -163,7 +163,97 @@ class ProductRowsTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
 
 
+def fee(name, fee_type, amount=None, **extra):
+    out = {"name": name, "feeType": fee_type, **extra}
+    if amount is not None:
+        out["fixedAmount"] = {"amount": amount}
+    return out
+
+
+class ProductFeesTest(unittest.TestCase):
+    def fees(self, *fees):
+        return product_fees(product(fees=list(fees)))
+
+    def test_counts_setup_fees_and_skips_conditional_ones(self):
+        got = self.fees(
+            fee("Establishment Fee", "UPFRONT", "600.00"),
+            fee("Settlement Fee", "EVENT", "150.00"),  # some banks file set-up fees as EVENT
+            fee("Late Payment Fee", "EVENT", "20.00"),
+            fee("Construction progress payment fee", "UPFRONT", "75.00"),
+            fee("Valuation Fee", "UPFRONT", "300.00"),
+            fee("Mortgage registration fee", "UPFRONT", "238.00"),  # government: a switching cost
+            fee("Mortgage Discharge Fee", "EXIT", "350.00"),
+        )
+        self.assertEqual(got["upfront"], 750)
+        self.assertEqual(got["annual"], 0)
+        self.assertEqual(got["items"], [["Establishment Fee", 600.0, "upfront"], ["Settlement Fee", 150.0, "upfront"]])
+        self.assertNotIn("more", got)
+
+    def test_alternatives_of_one_kind_count_once(self):
+        got = self.fees(
+            fee("application_fee", "UPFRONT", "300"),
+            fee("Loan Establishment Fee", "UPFRONT", "855"),
+            fee("Legal Review Fee", "UPFRONT", "350"),
+            fee("Document preparation fee", "UPFRONT", "100"),
+        )
+        self.assertEqual(got["upfront"], 855 + 350)
+        self.assertEqual([i[0] for i in got["items"]], ["Loan Establishment Fee", "Legal Review Fee"])
+
+    def test_ongoing_fee_is_annualised(self):
+        monthly = self.fees(fee("Monthly Service Fee", "PERIODIC", "10.00", additionalValue="P1M"))
+        self.assertEqual(monthly["annual"], 120)
+        self.assertEqual(monthly["items"], [["Monthly Service Fee", 120.0, "yearly"]])
+        self.assertEqual(self.fees(fee("Annual Package Fee", "PERIODIC", "395", additionalValue="P1Y"))["annual"], 395)
+        # Period in words, missing, or only in the name.
+        self.assertEqual(self.fees(fee("Loan account fee", "PERIODIC", "8", additionalValue="Monthly"))["annual"], 96)
+        self.assertEqual(self.fees(fee("monthly_admin_fee", "PERIODIC", "5"))["annual"], 60)
+        self.assertEqual(self.fees(fee("Home Loan Package Fee", "PERIODIC", "395", additionalValue="0"))["annual"], 395)
+        # No way to tell how often: left out rather than guessed.
+        self.assertEqual(self.fees(fee("Loan account fee", "PERIODIC", "8"))["annual"], 0)
+
+    def test_package_fee_filed_as_upfront_is_yearly(self):
+        got = self.fees(fee("Annual Package Fee", "UPFRONT", "395"), fee("Establishment fee", "UPFRONT", "0"))
+        self.assertEqual((got["upfront"], got["annual"]), (0, 395))
+
+    def test_dearest_ongoing_fee_only(self):
+        got = self.fees(
+            fee("Annual Package Fee", "PERIODIC", "395", additionalValue="P1Y"),
+            fee("Monthly account keeping fee", "PERIODIC", "8", additionalValue="P1M"),
+            fee("Monthly offset account fee", "PERIODIC", "10", additionalValue="P1M"),  # optional feature
+            fee("Arrears fee", "PERIODIC", "15", additionalValue="P1M"),
+        )
+        self.assertEqual(got["annual"], 395)
+
+    def test_old_api_amount_field_and_unpriced_fees(self):
+        got = self.fees(
+            {"name": "Application fee", "feeType": "UPFRONT", "amount": "250.00"},
+            {"name": "Settlement fee", "feeType": "UPFRONT", "feeMethodUType": "variable"},
+        )
+        self.assertEqual(got["upfront"], 250)
+        self.assertTrue(got["more"])
+
+    def test_no_fee_list_is_unknown_not_zero(self):
+        self.assertIsNone(product_fees(product()))
+        self.assertEqual(self.fees(), {"upfront": 0, "annual": 0, "items": []})
+
+
 class BuildTest(unittest.TestCase):
+    def test_build_keeps_fees_for_products_with_rates(self):
+        raw = [
+            {
+                "brand": "Zed Bank",
+                "error": None,
+                "products": [
+                    product(fees=[fee("Establishment Fee", "UPFRONT", "600")]),
+                    {**product(name="Bridging Loan", fees=[fee("Establishment Fee", "UPFRONT", "900")]), "productId": "p2"},
+                    {**product(name="No fee list"), "productId": "p3"},
+                ],
+            }
+        ]
+        data = build(raw, "2026-12-15T00:00:00+00:00")
+        self.assertEqual(list(data["fees"]), [fee_key("Zed Bank", "p1")])
+        self.assertEqual(data["fees"]["Zed Bank|p1"]["upfront"], 600)
+
     def test_build_summarises_brands(self):
         raw = [
             {"brand": "Zed Bank", "error": None, "products": [product()]},

@@ -205,6 +205,112 @@ def product_rows(brand: str, product: dict) -> list[dict]:
     return _dedupe(rows)
 
 
+# --- fees -----------------------------------------------------------------------------------
+#
+# Banks list every fee a loan can ever attract (late payment, progress draws, guarantor changes).
+# A refinance estimate needs only the ones every new borrower pays: what the lender charges to
+# set the loan up, and what it charges each year to keep it. Both are picked by name.
+
+# Fees that depend on something the borrower does or on the deal, or that are not the lender's.
+# Government charges and the old lender's discharge fee are entered by the user as switching costs.
+_FEE_EXCLUDED = re.compile(
+    r"construct|split|top.?up|further|additional|increase|guarant|lock|switch|variation|progress"
+    r"|bridg|discharge|release|insurance|lmi|stamp|government|govt|registration|valuation|portab"
+    r"|substitut|consent|default|arrears|late|search|title|custody|statement|credit card|offset"
+    r"|redraw|break|dishonou?r|cheque|deferred|exit|early",
+    re.IGNORECASE,
+)
+# One fee of each kind is counted (the dearest), so alternatives listed side by side don't add up.
+_FEE_UPFRONT_KINDS = [
+    re.compile(r"application|establishment|approval|processing|set.?up|origination", re.IGNORECASE),
+    re.compile(r"settlement|lodge?ment", re.IGNORECASE),
+    re.compile(r"legal|solicitor|document", re.IGNORECASE),
+]
+_FEE_ONGOING = re.compile(
+    r"annual|yearly|monthly|package|service fee|account.?keeping|admin|maintenance|loan account fee|facility fee|ongoing",
+    re.IGNORECASE,
+)
+# Package fees are sometimes filed as UPFRONT ("Annual Package Fee").
+_FEE_ONGOING_ANY_TYPE = re.compile(r"annual|yearly|monthly|package", re.IGNORECASE)
+
+
+def _fee_amount(fee: dict) -> float | None:
+    """A fixed dollar amount: `amount` in older API versions, `fixedAmount.amount` in newer ones."""
+    value = fee.get("amount")
+    if value in (None, ""):
+        value = (fee.get("fixedAmount") or {}).get("amount")
+    return _float(value)
+
+
+def _fee_times_per_year(fee: dict, name: str) -> float | None:
+    """How often a periodic fee is charged: 'P1M', 'P1Y', 'Monthly', or only the name says."""
+    period = (fee.get("additionalValue") or "").strip()
+    if months := duration_months(period):
+        return 12 / months
+    text = f"{period} {name}".lower()
+    if "month" in text:
+        return 12
+    if "quarter" in text:
+        return 4
+    if re.search(r"annual|year|package", text):
+        return 1
+    return None
+
+
+def product_fees(product: dict) -> dict | None:
+    """Fees every borrower pays on this product, or None when the bank publishes no fee list.
+
+    {"upfront": dollars to set the loan up, "annual": dollars a year to keep it,
+     "items": [[name, dollars, "upfront" | "yearly"], ...], "more": True when a fee that counts
+     has no fixed amount published}. An estimate: the rules are name heuristics.
+    """
+    fees = product.get("fees")
+    if fees is None:
+        return None
+    upfront: dict[int, tuple[str, float]] = {}
+    ongoing: tuple[str, float] | None = None
+    more = False
+    for fee in fees:
+        name = re.sub(r"[_\s]+", " ", fee.get("name") or "").strip()
+        if not name or _FEE_EXCLUDED.search(name):
+            continue
+        fee_type = fee.get("feeType")
+        amount = _fee_amount(fee)
+        is_ongoing = _FEE_ONGOING.search(name) and (
+            fee_type == "PERIODIC" or (fee_type in ("UPFRONT", "EVENT", "OTHER") and _FEE_ONGOING_ANY_TYPE.search(name))
+        )
+        kind = next((i for i, pattern in enumerate(_FEE_UPFRONT_KINDS) if pattern.search(name)), None)
+        if not is_ongoing and (fee_type not in ("UPFRONT", "EVENT") or kind is None):
+            continue
+        if amount is None:
+            more = True  # a percentage or "varies": it counts, but we can't say how much
+            continue
+        if amount <= 0:
+            continue
+        if is_ongoing:
+            times = _fee_times_per_year(fee, name)
+            if times and (ongoing is None or amount * times > ongoing[1]):
+                ongoing = (name, round(amount * times, 2))
+        elif kind not in upfront or amount > upfront[kind][1]:
+            upfront[kind] = (name, round(amount, 2))
+    items = [[name, amount, "upfront"] for _, (name, amount) in sorted(upfront.items())]
+    if ongoing:
+        items.append([ongoing[0], ongoing[1], "yearly"])
+    out = {
+        "upfront": round(sum(amount for _, amount in upfront.values()), 2),
+        "annual": ongoing[1] if ongoing else 0,
+        "items": items,
+    }
+    if more:
+        out["more"] = True
+    return out
+
+
+def fee_key(brand: str, product_id: str | None) -> str:
+    """Key of a product in rates.json "fees". Product ids repeat across white-label brands."""
+    return f"{brand}|{product_id}"
+
+
 def _dedupe(rows: list[dict]) -> list[dict]:
     seen, out = set(), []
     for row in rows:
