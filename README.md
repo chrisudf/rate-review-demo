@@ -202,8 +202,10 @@ costs to move:
   note says which day it missed.
   Where the wording says the cashback goes back if the loan leaves early ("50% of the
   cashback is repayable if the loan is discharged within 12 months"), the table and the
-  book's note say so. The sums do not change: the tool cannot know when a client will move
-  again.
+  book's note say so. The sums change only when "Expected to stay" (one loan) or "Clients
+  stay" (the book) is filled in: a stay shorter than the bank's period takes the repayable
+  part off the cashback counted (half of it for "50% repayable", all of it where the wording
+  gives no share), and the note says how much was left out. Blank, nothing is taken off.
 
 A reprice at the current lender has no switching cost and earns no cashback. Neither does a
 move to another brand of the same banking group: it is a full refinance, with its switching
@@ -267,7 +269,7 @@ node --test tests/compare.test.mjs
 - Fees are picked by name, like the exclusions, and are an estimate: package fees are counted
   even where the package is optional, and valuation and LMI are not counted. Cashbacks are
   checked for channel, loan size and LVR from the bank's wording, and a cashback the lender takes back if the loan leaves early
-  is stated but not taken off the saving. A data file built before fees were collected shows switching costs only.
+  is taken off the saving only when an expected stay is entered. A data file built before fees were collected shows switching costs only.
 - Break costs are a rule-of-thumb estimate from published fixed rates, not a lender's quote.
   Revert rates are read out of comparison rates, not taken from the client's contract.
 - Not credit assistance or advice.

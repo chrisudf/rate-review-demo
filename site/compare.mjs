@@ -303,26 +303,32 @@ export function checkLoan(
   loan,
   {
     limit = 10, panel = null, fees = null, switchCost = 0, cashback = null, cashbackChannel = "direct", breakCost = 0,
-    today = new Date(), settleOn = null,
+    today = new Date(), settleOn = null, stayMonths = null,
   } = {},
 ) {
   // `settleOn` is the day the move would settle when that is not now (see cashbackTier).
+  // `stayMonths` is how long the loan is expected to stay with a new lender, when that is
+  // known: a cashback repayable on leaving sooner is counted without the part that goes back.
   // `fees` is the data's fee map; `loan.annualFee` is what the loan costs to keep today.
   // `cashback` is the data's cashback map when offers are to be counted (see cashbackAmount).
   const offer = (row) => {
     const gross = savings(loan, row.rate);
     // A sister brand of the current lender: a full refinance, but not an external one.
     const group = row.brand !== loan.lender && sameGroup(row.brand, loan.lender) ? lenderGroup(row.brand) : null;
+    const moving = row.brand !== loan.lender && !group;
+    const due = moving ? cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan, today, settleOn) : 0;
+    // What the cashback's conditions take back if the loan leaves early, or null.
+    const repay = due > 0 ? (cashbackTier(cashback[feeKey(row)], cashbackChannel, loan, today, settleOn)?.repay ?? null) : null;
+    // Dollars of it left out: the loan is expected to leave inside the lender's period.
+    const repaid = repay && stayMonths != null && stayMonths < repay.months ? due * (repay.share ?? 1) : 0;
     const net = netSavings(gross.monthly, fees?.[feeKey(row)] ?? null, {
       switchCost,
       currentAnnualFee: loan.annualFee || 0,
       sameLender: row.brand === loan.lender,
-      cashback: group ? 0 : cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan, today, settleOn),
+      cashback: due - repaid,
       breakCost,
     });
-    // What the counted cashback's conditions take back if the loan leaves early, or null.
-    const repay = net.cashback > 0 ? (cashbackTier(cashback[feeKey(row)], cashbackChannel, loan, today, settleOn)?.repay ?? null) : null;
-    return { row, ...gross, net, repay, group };
+    return { row, ...gross, net, repay, repaid, group };
   };
   const offers = bestOffers(rows, loan, { limit, panel }).map(offer);
   const lenderRow = loan.lender ? bestOffers(rows, loan, { limit: 1, brand: loan.lender })[0] : null;
@@ -843,6 +849,7 @@ export function scanBook(
     clawbackMonths = 24,
     cashback = null,
     cashbackChannel = "direct",
+    stayMonths = null,
     minBreakGain = 500,
   } = {},
 ) {
@@ -859,6 +866,7 @@ export function scanBook(
     const { best, atLender } = checkLoan(rows, loan, {
       limit: 1,
       settleOn,
+      stayMonths,
       panel,
       fees,
       switchCost,
@@ -868,6 +876,9 @@ export function scanBook(
       breakCost: breaking?.cost ?? 0,
     });
     const noMatch = panel ? "no matching published rate on the panel" : "no matching published rate";
+    // What a counted cashback takes back on leaving early, and what was left out because of it.
+    const repayNote = (t) =>
+      t.repaid > 0 ? `${dollars(t.repaid)} of the cashback not counted: ${repayText(t.repay)}` : `cashback ${repayText(t.repay)}`;
     // A cashback that would have counted, had the target not been a sister brand.
     const groupNote = (t) =>
       t?.group && cashbackAmount(cashback?.[feeKey(t.row)], cashbackChannel, loan, today) > 0
@@ -909,7 +920,7 @@ export function scanBook(
       const clawback = inClawback && chosen !== atLender;
       if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);
       if (loan.lvr == null) notes.push("LVR unknown: target assumes the best LVR tier");
-      if (target.repay) notes.push(`cashback ${repayText(target.repay)}`);
+      if (target.repay) notes.push(repayNote(target));
       if (groupNote(target)) notes.push(groupNote(target));
       return {
         loan, best, atLender, status: "break", target, annual: chosen.annual, daysLeft, clawback,
@@ -920,7 +931,7 @@ export function scanBook(
       // What matters at rollover is the rate the loan lands on, not the fixed rate it leaves.
       const revert = rollRate(rows, loan, fees);
       const rolled = revert
-        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel, today, settleOn })
+        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel, today, settleOn, stayMonths })
         : { best, atLender };
       const target = rolled.atLender ?? rolled.best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
@@ -985,7 +996,7 @@ export function scanBook(
           : `costs take ${Math.ceil(target.net.breakEvenMonths)} months to recover`,
       );
     }
-    if (status === "refinance" && target.repay) notes.push(`cashback ${repayText(target.repay)}`);
+    if (status === "refinance" && target.repay) notes.push(repayNote(target));
     if (status === "refinance" && groupNote(target)) notes.push(groupNote(target));
     const note = notes.join("; ");
     return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, clawback, note };

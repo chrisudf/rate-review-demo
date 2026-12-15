@@ -1093,3 +1093,44 @@ test("a cashback that has to settle in time is not counted for a move that settl
   // A variable loan moves now.
   assert.equal(scanBook([{ ...base, rate: "7" }], rows, ["Other"], { cashback, today })[0].target.net.cashback, 2000);
 });
+
+test("a repayable cashback is counted without the part that goes back when the loan will leave early", () => {
+  const half = { months: 12, share: 0.5 };
+  const rows = [
+    row({ brand: "Half", productId: "h", rate: 6.2 }),
+    row({ brand: "All", productId: "a", rate: 6.25 }),
+    row({ brand: "Plain", productId: "p", rate: 6.3 }),
+  ];
+  const offer = (tier) => ({ min: tier.amount, max: tier.amount, info: [], open: { min: tier.amount, max: tier.amount }, tiers: [tier] });
+  const cashback = {
+    [feeKey(rows[0])]: offer({ amount: 2000, repay: half }),
+    [feeKey(rows[1])]: offer({ amount: 3000, repay: { months: 24 } }), // no share stated: all of it
+    [feeKey(rows[2])]: offer({ amount: 1000 }),
+  };
+  const loan = { ...profile, rate: 7.0, years: 25, lender: "Westpac", balance: 500000 };
+  const check = (stayMonths) => checkLoan(rows, loan, { cashback, stayMonths }).offers.map((o) => [o.net.cashback, o.repaid]);
+  // Not known: nothing is taken off, as before.
+  assert.deepEqual(check(null), [[2000, 0], [3000, 0], [1000, 0]]);
+  assert.deepEqual(checkLoan(rows, loan, { cashback }).offers.map((o) => o.repaid), [0, 0, 0]);
+  assert.deepEqual(check(6), [[1000, 1000], [0, 3000], [1000, 0]]);
+  assert.deepEqual(check(12), [[2000, 0], [0, 3000], [1000, 0]]); // 12 months is not "within 12 months"
+  assert.deepEqual(check(24), [[2000, 0], [3000, 0], [1000, 0]]);
+  // The clause is still reported when the whole cashback was left out.
+  const gone = checkLoan(rows, loan, { cashback, stayMonths: 6 }).offers[1];
+  assert.deepEqual(gone.repay, { months: 24 });
+  const kept = checkLoan(rows, loan, { cashback }).best;
+  const less = checkLoan(rows, loan, { cashback, stayMonths: 6 }).best;
+  assert.equal(less.net.firstYear, kept.net.firstYear - 1000);
+  // Cashbacks not counted: nothing to take off.
+  assert.equal(checkLoan(rows, loan, { stayMonths: 6 }).best.repaid, 0);
+
+  const base = { client: "a", lender: "", balance: "500000", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const names = ["Half", "All", "Plain"];
+  const [short] = scanBook([base], rows, names, { cashback, stayMonths: 6 });
+  assert.equal(short.target.net.cashback, 1000);
+  assert.match(short.note, /\$1,000 of the cashback not counted: 50% repayable if the loan closes within 12 months/);
+  const [long] = scanBook([base], rows, names, { cashback, stayMonths: 36 });
+  assert.equal(long.target.net.cashback, 2000);
+  assert.match(long.note, /cashback 50% repayable if the loan closes within 12 months/);
+  assert.doesNotMatch(long.note, /not counted/);
+});

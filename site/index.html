@@ -89,6 +89,9 @@
               <option value="direct">Count, client applies direct</option>
             </select>
           </label>
+          <label>Expected to stay (months, blank if unknown)
+            <input name="stayMonths" id="stay-months" type="number" step="1" min="0" />
+          </label>
         </form>
         <p class="muted">
           Switching costs are what it takes to leave the current lender: its discharge fee plus
@@ -175,6 +178,9 @@
               <option value="broker">Count, lodged by a broker</option>
               <option value="direct">Count, client applies direct</option>
             </select>
+          </label>
+          <label class="inline" title="A cashback that is repayable if the loan leaves sooner is counted without the part that goes back. Blank: nothing is taken off.">Clients stay
+            <input type="number" id="book-stay-months" step="6" min="0" max="120" /> months
           </label>
           <label class="inline">Fixed rates ending within
             <input type="number" id="fixed-window" value="90" step="30" min="0" max="730" /> days

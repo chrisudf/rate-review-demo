@@ -63,7 +63,12 @@ const switchCost = () => Math.max(0, parseFloat($("#switch-cost").value) || 0);
 const cashbackMode = () => $("#cashback-mode").value;
 // The data's cashback map when offers are to be counted in net figures, else null.
 const countedCashback = () => (cashbackMode() ? (DATA.cashback ?? null) : null);
-const cashbackOptions = () => ({ cashback: countedCashback(), cashbackChannel: cashbackMode() || "direct" });
+/** How long the loan is expected to stay with a new lender, in months; null when the box is blank. */
+const stayMonths = () => {
+  const months = parseFloat($("#stay-months").value);
+  return months >= 0 ? months : null;
+};
+const cashbackOptions = () => ({ cashback: countedCashback(), cashbackChannel: cashbackMode() || "direct", stayMonths: stayMonths() });
 // An offer that says it is for direct or online applications only.
 const directOnly = (offer) => "open" in offer && !offer.open;
 
@@ -264,7 +269,11 @@ function renderCheck() {
                 ? `; the ${money.format(net.upfront - net.cashback)} it costs to switch` +
                   `${net.cashback ? " after the cashback" : ""} is recovered in ${Math.ceil(net.breakEvenMonths)} months.`
                 : ".") +
-              (best.repay ? ` The cashback is ${repayText(best.repay)}.` : ""),
+              (best.repaid > 0
+                ? ` ${money.format(best.repaid)} of the cashback is left out: it is ${repayText(best.repay)}.`
+                : best.repay
+                  ? ` The cashback is ${repayText(best.repay)}.`
+                  : ""),
         unknown,
       ),
     );
@@ -658,7 +667,7 @@ function csvCell(v) {
 
 /** Fee and net columns of the results CSV; blank where they do not apply or are not published. */
 function netCells(r, target) {
-  if (!target) return ["", "", "", "", "", "", "", "", ""];
+  if (!target) return ["", "", "", "", "", "", "", "", "", ""];
   const fees = DATA.fees?.[feeKey(target.row)];
   const staying = target.row.brand === r.loan.lender;
   // No cashback columns for a reprice, or for a move to a sister brand of the current lender.
@@ -675,6 +684,7 @@ function netCells(r, target) {
     fees ? fees.upfront : "", fees ? fees.annual : "", back || "", directBack ? "yes" : "", tier?.until ?? "",
     tier?.settle ? settleText(tier.settle) : "",
     tier?.repay ? repayText(tier.repay) : "",
+    target.repaid > 0 ? Math.round(target.repaid) : "",
     Math.round(net.firstYear), months,
   ];
 }
@@ -682,7 +692,7 @@ function netCells(r, target) {
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "cashback_closes", "cashback_settle", "cashback_repayable", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "revert_rate_from", "est_break_cost", "clawback_window", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "cashback_closes", "cashback_settle", "cashback_repayable", "cashback_left_out", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "revert_rate_from", "est_break_cost", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {
@@ -869,6 +879,16 @@ async function init() {
   $("#threshold").addEventListener("input", () => lastRecords && renderBook(lastRecords));
   $("#fixed-window").addEventListener("input", () => lastRecords && renderBook(lastRecords));
   $("#clawback-months").addEventListener("input", () => lastRecords && renderBook(lastRecords));
+  // One expected stay, shown on both tabs. The form's own listener redraws the one-loan tab.
+  $("#stay-months").addEventListener("input", (e) => {
+    $("#book-stay-months").value = e.target.value;
+    if (lastRecords) renderBook(lastRecords);
+  });
+  $("#book-stay-months").addEventListener("input", (e) => {
+    $("#stay-months").value = e.target.value;
+    renderCheck();
+    if (lastRecords) renderBook(lastRecords);
+  });
   // One switching cost, shown on both tabs.
   $("#book-switch-cost").value = $("#switch-cost").value;
   $("#switch-cost").addEventListener("input", (e) => {
