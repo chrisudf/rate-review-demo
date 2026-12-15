@@ -4,6 +4,7 @@ import {
   applyColumns,
   bestOffers,
   cashbackAmount,
+  checkFixedLoan,
   checkLoan,
   comparisonRate,
   dayOf,
@@ -19,6 +20,7 @@ import {
   monthlyRepayment,
   monthsBetween,
   netSavings,
+  overFixedTerm,
   parseCsv,
   parseDate,
   readPurpose,
@@ -26,6 +28,7 @@ import {
   resolveLender,
   scanBook,
   suggestLenders,
+  termLabel,
   toLoan,
 } from "../site/compare.mjs";
 
@@ -807,4 +810,45 @@ test("a broker-lodged loan only counts cashbacks open to it", () => {
   const scan = (cashbackChannel) => scanBook([base], rows, ["Other"], { cashback, cashbackChannel })[0].target.net.cashback;
   assert.equal(scan("direct"), 2000);
   assert.equal(scan("broker"), 0);
+});
+
+test("checkFixedLoan prices leaving a fixed loan today", () => {
+  const rows = [
+    row({ brand: "Westpac", productId: "v", rate: 6.9 }),
+    row({ brand: "Westpac", productId: "f", type: "FIXED", fixedMonths: 24, rate: 6.5, comparisonRate: comparisonRate(6.5, 8.0, 24) }),
+    row({ brand: "Other", productId: "o", rate: 6.0 }),
+  ];
+  const loan = { ...profile, lender: "Westpac", rate: 7.0, balance: 500000, years: 25 };
+  const days = 731; // two years
+  const months = days / (365.25 / 12);
+  const got = checkFixedLoan(rows, loan, days, { switchCost: 800, fees: { [feeKey(rows[2])]: { upfront: 400, annual: 0 } } });
+  assert.ok(Math.abs(got.monthsLeft - months) < 1e-9);
+  assert.equal(got.breaking.rate, 6.5);
+  assert.ok(Math.abs(got.breaking.cost - 0.005 * 500000 * (months / 12)) < 1e-6);
+  assert.deepEqual(got.revert, { low: 8, high: 8, count: 1 });
+  assert.deepEqual(got.offers.map((o) => o.row.brand), ["Other", "Westpac"]);
+  // Another lender: break cost, its set-up fee and the cost of moving.
+  assert.ok(Math.abs(got.best.net.upfront - (got.breaking.cost + 400 + 800)) < 1e-6);
+  assert.ok(Math.abs(got.best.termNet - (got.best.net.netMonthly * months - got.best.net.upfront)) < 1e-6);
+  assert.ok(Math.abs(got.best.net.firstYear - (got.best.net.netMonthly * 12 - got.best.net.upfront)) < 1e-6);
+  // The same lender's variable rate: the break cost alone.
+  assert.ok(Math.abs(got.atLender.net.upfront - got.breaking.cost) < 1e-6);
+  assert.ok(got.atLender.termNet < 0); // 0.1% lower does not repay a 0.5% break cost
+
+  // Five months left: the first year is only those five months.
+  const short = checkFixedLoan(rows, loan, 152, { switchCost: 800 });
+  assert.ok(Math.abs(short.best.net.firstYear - short.best.termNet) < 1e-9);
+  // No lender chosen: no estimates, and the offers are priced without a break cost.
+  const unknown = checkFixedLoan(rows, { ...loan, lender: null }, days, { switchCost: 800 });
+  assert.equal(unknown.breaking, null);
+  assert.equal(unknown.revert, null);
+  assert.equal(unknown.atLender, null);
+  assert.equal(unknown.best.net.upfront, 800);
+  assert.equal(termLabel(24), "2-year");
+  assert.equal(termLabel(18), "18-month");
+  const offer = { net: { netMonthly: 100, upfront: 500, cashback: 200 } };
+  assert.equal(overFixedTerm(offer, 6).termNet, 300);
+  assert.equal(overFixedTerm(offer, 6).net.firstYear, 300);
+  assert.equal(overFixedTerm(offer, 30).net.firstYear, 900);
+  assert.equal(overFixedTerm(offer, 30).termNet, 2700);
 });

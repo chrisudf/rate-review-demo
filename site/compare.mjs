@@ -473,7 +473,43 @@ export function estimateRevertRate(rows, loan, fees = null) {
   return { low: Math.min(...found), high: Math.max(...found), count: found.length };
 }
 
-const termLabel = (months) => (months % 12 === 0 ? `${months / 12}-year` : `${months}-month`);
+/** 24 -> "2-year", 18 -> "18-month". */
+export const termLabel = (months) => (months % 12 === 0 ? `${months / 12}-year` : `${months}-month`);
+
+/**
+ * An offer from checkLoan, priced for leaving a fixed loan with `monthsLeft` to run.
+ * After the term the loan could move for free, so only the months left count as saving:
+ * `net.firstYear` covers at most those months, and `termNet` is what is left by the end of
+ * the term after every cost (the break cost is already in `net.upfront`).
+ */
+export function overFixedTerm(offer, monthsLeft) {
+  const net = offer.net;
+  const left = (months) => net.netMonthly * months - net.upfront + net.cashback;
+  return { ...offer, termNet: left(monthsLeft), net: { ...net, firstYear: left(Math.min(12, monthsLeft)) } };
+}
+
+/**
+ * checkLoan for a loan on a fixed rate with `daysLeft` days (more than 0) of the term to run:
+ * what leaving today would cost and earn. Returns checkLoan's {offers, best, atLender}, each
+ * offer priced by overFixedTerm with the estimated break cost counted, plus
+ *  monthsLeft,
+ *  breaking: estimateBreakCost's result, or null (then no break cost is counted),
+ *  revert:   estimateRevertRate's result, or null.
+ */
+export function checkFixedLoan(rows, loan, daysLeft, options = {}) {
+  const monthsLeft = daysLeft / DAYS_PER_MONTH;
+  const breaking = estimateBreakCost(rows, loan, monthsLeft);
+  const checked = checkLoan(rows, loan, { ...options, breakCost: breaking?.cost ?? 0 });
+  const priced = (offer) => (offer ? overFixedTerm(offer, monthsLeft) : null);
+  return {
+    monthsLeft,
+    breaking,
+    revert: estimateRevertRate(rows, loan, options.fees ?? null),
+    offers: checked.offers.map(priced),
+    best: priced(checked.best),
+    atLender: priced(checked.atLender),
+  };
+}
 
 const monthsAgo = (n) => (n < 1 ? "less than a month ago" : n === 1 ? "1 month ago" : `${n} months ago`);
 
@@ -730,9 +766,7 @@ export function scanBook(
       notes.push(breaking.cost > 0 ? `est. break cost ${dollars(breaking.cost)} (${basis})` : `no break cost expected (${basis})`);
       // Worth a quote when the saving over the months left clears every cost with room to
       // spare: the estimate is rough, so a few dollars ahead is not a reason to call.
-      // After the term the loan could move for free, so only the months left count.
-      const ahead = (o) => o.net.netMonthly * monthsLeft - o.net.upfront + o.net.cashback;
-      const pays = (o) => lower(o) && ahead(o) >= minBreakGain;
+      const pays = (o) => lower(o) && overFixedTerm(o, monthsLeft).termNet >= minBreakGain;
       const chosen = pays(atLender) ? atLender : pays(best) ? best : null;
       if (!chosen) {
         if (lower(atLender) || lower(best)) {
@@ -740,10 +774,8 @@ export function scanBook(
         }
         return { loan, best, atLender, status: "fixed", annual: 0, daysLeft, breakCost: breaking.cost, note: notes.join("; ") };
       }
-      const net = chosen.net;
-      const months = Math.min(12, monthsLeft);
-      const termNet = ahead(chosen);
-      const target = { ...chosen, net: { ...net, firstYear: net.netMonthly * months - net.upfront + net.cashback } };
+      const target = overFixedTerm(chosen, monthsLeft);
+      const termNet = target.termNet;
       notes.push(`about ${dollars(termNet)} ahead by the end of the term after all costs`);
       const clawback = inClawback && chosen !== atLender;
       if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);

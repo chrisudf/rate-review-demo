@@ -2,7 +2,9 @@ import {
   BOOK_FIELDS,
   applyColumns,
   cashbackAmount,
+  checkFixedLoan,
   checkLoan,
+  dayOf,
   displayName,
   feeKey,
   isoDay,
@@ -11,9 +13,12 @@ import {
   missingColumns,
   monthlyRepayment,
   parseCsv,
+  parseDate,
   resolveLender,
+  savings,
   scanBook,
   suggestLenders,
+  termLabel as termName,
 } from "./compare.mjs";
 
 const money = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
@@ -101,8 +106,62 @@ function readLoan() {
     lender: f.get("lender") || null,
     annualFee: Math.max(0, parseFloat(f.get("annualFee")) || 0),
     offset: f.get("offset") === "on",
+    fixedUntil: parseDate(f.get("fixedUntil")), // a day number, or null for a variable loan
     type: "VARIABLE",
   };
+}
+
+/** The paragraphs about a loan still on a fixed rate: the break cost, the rate it rolls to, and whether leaving pays. */
+function fixedParts(loan, fixed) {
+  const { breaking, revert, best, atLender } = fixed;
+  const months = Math.round(fixed.monthsLeft);
+  const left = months < 1 ? "less than a month" : months === 1 ? "1 month" : `${months} months`;
+  const lender = loan.lender ? displayName(loan.lender) : null;
+  const basis = breaking ? `${lender}'s ${termName(breaking.fixedMonths)} fixed rate is now ${pct(breaking.rate)}` : "";
+  const cost = !lender
+    ? "Choose the current lender to estimate the break cost and the rate the loan would roll to."
+    : !breaking
+      ? `${lender} publishes no matching fixed rate, so the break cost cannot be estimated.`
+      : breaking.cost > 0
+        ? `Leaving now would cost about ${money.format(breaking.cost)} in break costs (estimate: ${basis}).`
+        : `No break cost is expected (${basis}).`;
+  const parts = [el("p", {}, `Fixed until ${isoDay(loan.fixedUntil)}, ${left} away. ${cost}`)];
+  if (best && best.gap > 0) {
+    const counted = `after ${breaking ? "the break cost, " : ""}fees and switching costs`;
+    parts.push(
+      el(
+        "p",
+        { class: best.termNet > 0 ? "good" : null },
+        best.termNet > 0
+          ? `Moving to ${displayName(best.row.brand)} now leaves about ${money.format(best.termNet)} by the end of the fixed term, ${counted}.`
+          : `Moving to ${displayName(best.row.brand)} now does not pay: about ${money.format(-best.termNet)} behind by the end of the fixed term, ${counted}.`,
+        breaking ? "" : " The break cost is not counted.",
+      ),
+    );
+  }
+  if (revert) {
+    const range = revert.low === revert.high ? pct(revert.low) : `${revert.low.toFixed(2)}–${pct(revert.high)}`;
+    // What the lender's own best variable rate is worth against the rate the loan would land on.
+    const ask = atLender && atLender.row.rate < revert.low ? savings({ ...loan, rate: revert.low }, atLender.row.rate) : null;
+    parts.push(
+      el(
+        "p",
+        {},
+        `If nothing is done at the end of the term, the loan is estimated to roll to ${range} (read from ${lender}'s comparison rates).`,
+        ask ? ` Asking for ${pct(atLender.row.rate)} at rollover instead is worth about ${money.format(ask.annual)}/year.` : "",
+      ),
+    );
+  }
+  parts.push(
+    el(
+      "p",
+      { class: "muted" },
+      breaking
+        ? "The break cost is a rule of thumb, not the lender's quote. Net first year and break-even below include it and count only the months left on the fixed term."
+        : "Net first year and break-even below leave out the break cost and count only the months left on the fixed term.",
+    ),
+  );
+  return parts;
 }
 
 function renderCheck() {
@@ -115,7 +174,11 @@ function renderCheck() {
     return;
   }
   const costs = { fees: DATA.fees, switchCost: switchCost(), ...cashbackOptions() };
-  const { offers, best, atLender } = checkLoan(DATA.rows, loan, { limit: 12, panel: PANEL, ...costs });
+  // A fixed term still running: leaving has a break cost, and only the months left count.
+  const fixedDays = loan.fixedUntil == null ? 0 : loan.fixedUntil - dayOf(new Date());
+  const options = { limit: 12, panel: PANEL, ...costs };
+  const fixed = fixedDays > 0 ? checkFixedLoan(DATA.rows, loan, fixedDays, options) : null;
+  const { offers, best, atLender } = fixed ?? checkLoan(DATA.rows, loan, options);
   const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
   const onPanel = PANEL ? " on your panel" : "";
   const withOffset = loan.offset ? " with an offset account" : "";
@@ -138,7 +201,7 @@ function renderCheck() {
     );
     const net = best.net;
     const unknown = net.feesKnown || !DATA.fees ? "" : " The lender publishes no fee list for this product.";
-    parts.push(
+    if (!fixed) parts.push(
       el(
         "p",
         {},
@@ -154,14 +217,17 @@ function renderCheck() {
       ),
     );
   }
+  if (fixed) parts.push(...fixedParts(loan, fixed));
   if (loan.lender) {
     parts.push(
       atLender
         ? el(
             "p",
             {},
-            `Best published rate at ${displayName(loan.lender)} for this loan: ${pct(atLender.row.rate)} (${atLender.row.product})`,
-            atLender.gap > 0
+            `Best published ${fixed ? "variable " : ""}rate at ${displayName(loan.lender)} for this loan: ${pct(atLender.row.rate)} (${atLender.row.product})`,
+            fixed
+              ? "."
+              : atLender.gap > 0
               ? ` — worth asking them to reprice (${money.format(atLender.annual)}/year` +
                   (atLender.net.annualFee > loan.annualFee ? `; that product charges ${money.format(atLender.net.annualFee)}/year in fees).` : ").")
               : ".",

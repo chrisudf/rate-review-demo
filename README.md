@@ -10,6 +10,8 @@ It compares a variable home-loan rate with every rate lenders publish through th
   lowest matching published rates, the best rate at the client's current lender (a repricing
   ask), and the saving per month and year. Each offer also shows the lender's published fees,
   what is left in the first year after fees, and how many months the move takes to pay back.
+  With a "Fixed rate ends" date, the page also estimates the break cost of leaving now, the
+  rate the loan would roll to, and whether moving pays before the fixed term ends.
 - **Scan a client book**: load a CSV of loans. Each variable-rate client is marked
   *Ask lender to reprice* (their own lender publishes a rate at least the threshold lower),
   *Refinance candidate* (only another lender does) or *OK*, sorted by annual saving, with the
@@ -107,6 +109,10 @@ fees and switching costs if the target is another lender. Only the months left o
 count, because after it the loan could move for free. The net and break-even columns include
 the break cost, the note says how far ahead the client is by the end of the term, and the
 largest gain is listed first.
+
+The one-loan tab does the same sum for a loan with a "Fixed rate ends" date: the break cost
+is added to every offer's costs, and the summary says how far ahead or behind the client is by
+the end of the term.
 
 This is a guide to which loans deserve a quote, not the quote. A lender works from its
 wholesale funding rates on the day the loan was fixed and today, which are not public; the
