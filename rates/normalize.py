@@ -401,11 +401,33 @@ def cashback_tiers(text: str, values: list[float]) -> list[dict]:
     return [{"amount": _dollars(h.group(2)), **_tier_conditions(text[h.start() : end])} for h, end in zip(hits, ends)]
 
 
-def product_cashback(product: dict) -> dict | None:
+_MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+# "until the new application deadline of Sunday, 28 February 2027", "offer ends 30 June 2027".
+# A bare "by" or "from" is left out: it as often introduces the day an offer starts.
+_CLOSING = re.compile(
+    r"\b(?:until|deadline|clos(?:es|ing)|ends?|expir(?:es|y)|before|no later than|(?:appl(?:y|ied)|submit(?:ted)?|settled?) by)\b"
+    r"[^.;]{0,60}?\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTH_NAMES) + r")[a-z]*\.?,?\s+(\d{4})\b",
+    re.IGNORECASE,
+)
+
+
+def cashback_until(text: str) -> str | None:
+    """The last day an offer's wording gives for it, as "2027-02-28", or None."""
+    days = []
+    for hit in _CLOSING.finditer(text or ""):
+        day, month, year = int(hit.group(1)), _MONTH_NAMES.index(hit.group(2).lower()) + 1, int(hit.group(3))
+        if 1 <= day <= 31 and 2000 <= year <= 2100:
+            days.append(f"{year:04d}-{month:02d}-{day:02d}")
+    return max(days) if days else None
+
+
+def product_cashback(product: dict, on: str | None = None) -> dict | None:
     """Cashback offers a refinancing borrower might get, or None.
 
     {"min": dollars, "max": dollars, "info": [the bank's conditions, ...], "open": {...} | None,
-     "tiers": [{"amount", "minLoan"?, "maxLoan"?, "maxLvr"?, "direct"?}, ...]}.
+     "tiers": [{"amount", "minLoan"?, "maxLoan"?, "maxLvr"?, "direct"?, "until"?}, ...]}.
+    `on` is the day the data was fetched ("2026-12-15"): an offer whose wording gives a closing
+    date before it is left out. A later closing date stays on the offer's tiers as "until".
     Banks publish one CASHBACK_OFFER feature per tier ("$2,000 for loans from $400,000",
     "$3,000 for $700,000 or more"), several tiers in one, or a range ("2,500-3,000"); "min" and
     "max" span them all and "tiers" says which loan gets what (see cashback_tiers). Offers for
@@ -426,6 +448,9 @@ def product_cashback(product: dict) -> dict | None:
         values = [v for v in values if 100 <= v <= 20000]  # dollars, not a percentage or a typo
         if not values:
             continue
+        until = cashback_until(text)
+        if on and until and until < on:
+            continue
         direct = cashback_direct_only(text)
         offer_tiers = cashback_tiers(text, values)
         values += [tier["amount"] for tier in offer_tiers]
@@ -435,6 +460,8 @@ def product_cashback(product: dict) -> dict | None:
         for tier in offer_tiers:
             if direct:
                 tier["direct"] = True
+            if until:
+                tier["until"] = until
             # Two amounts published for the same loans (seen: $2,000 and $3,000 both "from
             # $250,000 to $499,999"): one is a typo, so count the lower.
             limits = tuple(tier.get(k) for k in ("minLoan", "maxLoan", "maxLvr", "direct"))

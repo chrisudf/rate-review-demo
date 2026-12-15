@@ -4,6 +4,7 @@ import {
   applyColumns,
   bestOffers,
   cashbackAmount,
+  cashbackTier,
   checkFixedLoan,
   checkLoan,
   comparisonRate,
@@ -29,6 +30,7 @@ import {
   scanBook,
   suggestLenders,
   termLabel,
+  tierClosed,
   toLoan,
 } from "../site/compare.mjs";
 
@@ -892,4 +894,35 @@ test("a cashback is the largest tier the loan fits", () => {
     { cashback, cashbackChannel: "broker" },
   );
   assert.deepEqual(Object.fromEntries(scan.map((r) => [r.loan.client, r.target.net.cashback])), { small: 0, large: 2500 });
+});
+
+test("a cashback tier whose offer has closed is not counted", () => {
+  const closing = { amount: 3000, minLoan: 500000, until: "2027-02-28" };
+  const offer = { min: 2000, max: 3000, info: [], open: { min: 2000, max: 3000 }, tiers: [{ amount: 2000 }, closing] };
+  const loan = { balance: 600000, lvr: 70 };
+  const lastDay = new Date(2027, 1, 28, 23, 0);
+  const dayAfter = new Date(2027, 2, 1, 1, 0);
+  assert.equal(tierClosed(closing, lastDay), false);
+  assert.equal(tierClosed(closing, dayAfter), true);
+  assert.equal(tierClosed(closing, null), false);
+  assert.equal(tierClosed({ amount: 2000 }, dayAfter), false);
+  assert.equal(cashbackTier(offer, "direct", loan, lastDay), closing);
+  assert.equal(cashbackTier(offer, "direct", loan, dayAfter).amount, 2000);
+  assert.equal(cashbackAmount(offer, "broker", loan, lastDay), 3000);
+  assert.equal(cashbackAmount(offer, "broker", loan, dayAfter), 2000);
+  assert.equal(cashbackAmount(offer, "broker", loan), 3000); // no date to judge by
+  assert.equal(cashbackTier({ min: 2000, max: 2000, info: [] }, "direct", loan, lastDay), null); // no tiers in old data
+  assert.equal(cashbackTier(offer, "direct", null, lastDay), null);
+  assert.equal(cashbackAmount({ ...offer, tiers: [closing] }, "direct", loan, dayAfter), 0);
+
+  const rows = [row({ brand: "Other", productId: "o", rate: 6.2 })];
+  const cashback = { [feeKey(rows[0])]: offer };
+  const check = (today) =>
+    checkLoan(rows, { ...profile, rate: 7.0, years: 25, lender: "Westpac", balance: 600000 }, { cashback, today }).best.net.cashback;
+  assert.equal(check(lastDay), 3000);
+  assert.equal(check(dayAfter), 2000);
+  const base = { client: "a", lender: "", balance: "600000", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const scan = (today) => scanBook([base], rows, ["Other"], { cashback, today })[0].target.net.cashback;
+  assert.equal(scan(lastDay), 3000);
+  assert.equal(scan(dayAfter), 2000);
 });

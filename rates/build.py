@@ -34,7 +34,7 @@ def build(raw: list[dict], fetched_at: str) -> dict:
                 fees[key] = product_fee
             if has_offset(product):
                 offset.append(key)
-            if product_offer := product_cashback(product):
+            if product_offer := product_cashback(product, fetched_at[:10]):
                 cashback[key] = product_offer
         rows += brand_rows
         brands.append(

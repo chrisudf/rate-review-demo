@@ -2,6 +2,7 @@ import {
   BOOK_FIELDS,
   applyColumns,
   cashbackAmount,
+  cashbackTier,
   checkFixedLoan,
   checkLoan,
   dayOf,
@@ -19,6 +20,7 @@ import {
   scanBook,
   suggestLenders,
   termLabel as termName,
+  tierClosed,
 } from "./compare.mjs";
 
 const money = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
@@ -67,6 +69,13 @@ const cashbackRange = (offer) =>
   offer.min === offer.max ? money.format(offer.min) : `${money.format(offer.min)}–${money.format(offer.max)}`;
 
 /** A product's published set-up and yearly fees; the tooltip names the fees that were counted. */
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "2027-02-28" -> "28 Feb 2027". */
+function shortDate(iso) {
+  const [year, month, day] = iso.split("-").map(Number);
+  return `${day} ${MONTH_NAMES[month - 1]} ${year}`;
+}
+
 /** What a product's cashback offer means for this loan, in a few words. */
 function cashbackText(offer, loan) {
   if (!offer.tiers) {
@@ -74,8 +83,15 @@ function cashbackText(offer, loan) {
     const upTo = offer.open && offer.open.max < offer.max ? ` (${money.format(offer.max)} direct)` : "";
     return directOnly(offer) ? `cashback ${cashbackRange(offer)}, direct only` : `cashback ${cashbackRange(offer.open ?? offer)}${upTo}`;
   }
-  const direct = cashbackAmount(offer, "direct", loan);
-  const broker = cashbackAmount(offer, "broker", loan);
+  // The data can be a week old: an offer that has closed since is not on offer any more.
+  const today = new Date();
+  if (offer.tiers.every((t) => tierClosed(t, today))) {
+    return `cashback offer closed ${shortDate(offer.tiers.map((t) => t.until).sort().at(-1))}`;
+  }
+  const direct = cashbackAmount(offer, "direct", loan, today);
+  const broker = cashbackAmount(offer, "broker", loan, today);
+  const until = cashbackTier(offer, broker ? "broker" : "direct", loan, today)?.until;
+  const closes = until ? `, closes ${shortDate(until)}` : "";
   if (!direct) {
     // Between two published tiers (seen: tiers to $499,999 and from $750,000) is not a refusal.
     const floors = offer.tiers.filter((t) => t.minLoan != null).map((t) => t.minLoan);
@@ -83,8 +99,8 @@ function cashbackText(offer, loan) {
     const between = lvrFits && floors.length > 1 && loan.balance >= Math.min(...floors) && loan.balance < Math.max(...floors);
     return `cashback ${cashbackRange(offer)}: ${between ? "no tier published for this loan size" : "this loan does not qualify"}`;
   }
-  if (!broker) return `cashback ${money.format(direct)}, direct only`;
-  return broker === direct ? `cashback ${money.format(direct)}` : `cashback ${money.format(broker)} (${money.format(direct)} direct)`;
+  if (!broker) return `cashback ${money.format(direct)}, direct only${closes}`;
+  return (broker === direct ? `cashback ${money.format(direct)}` : `cashback ${money.format(broker)} (${money.format(direct)} direct)`) + closes;
 }
 
 function feesCell(row, loan) {
@@ -624,7 +640,7 @@ function csvCell(v) {
 
 /** Fee and net columns of the results CSV; blank where they do not apply or are not published. */
 function netCells(r, target) {
-  if (!target) return ["", "", "", "", "", ""];
+  if (!target) return ["", "", "", "", "", "", ""];
   const fees = DATA.fees?.[feeKey(target.row)];
   const staying = target.row.brand === r.loan.lender;
   const offer = staying ? null : DATA.cashback?.[feeKey(target.row)];
@@ -632,10 +648,12 @@ function netCells(r, target) {
   const months =
     staying && net.upfront === 0 ? "" : net.breakEvenMonths === Infinity ? "never" : Math.ceil(net.breakEvenMonths);
   // The offer as the chosen channel sees it; with cashbacks not counted, as a broker would.
-  const back = cashbackAmount(offer, cashbackMode() || "broker", r.loan);
-  const directBack = offer && !back && cashbackAmount(offer, "direct", r.loan) > 0;
+  const today = new Date();
+  const back = cashbackAmount(offer, cashbackMode() || "broker", r.loan, today);
+  const directBack = offer && !back && cashbackAmount(offer, "direct", r.loan, today) > 0;
+  const tier = cashbackTier(offer, back ? cashbackMode() || "broker" : "direct", r.loan, today);
   return [
-    fees ? fees.upfront : "", fees ? fees.annual : "", back || "", directBack ? "yes" : "",
+    fees ? fees.upfront : "", fees ? fees.annual : "", back || "", directBack ? "yes" : "", tier?.until ?? "",
     Math.round(net.firstYear), months,
   ];
 }
@@ -643,7 +661,7 @@ function netCells(r, target) {
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "est_break_cost", "clawback_window", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "cashback_closes", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "est_break_cost", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {

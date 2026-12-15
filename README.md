@@ -182,7 +182,9 @@ costs to move:
   the same as the bank confirming it. Offers for first-home buyers or for purchases only are
   left out, because every move priced here is a refinance; refinance-only offers therefore
   always apply. Where a bank publishes two amounts for the same loan sizes, the lower counts.
-  An offer's closing date is not read.
+  An offer whose wording gives a closing date ("until the application deadline of 28
+  February 2027") is dropped from the data once that day has passed, shows "closes 28 Feb
+  2027" until then, and stops counting on the page the day after even if the data is older.
 
 A reprice at the current lender has no switching cost and earns no cashback. The book scan still flags on the rate
 gap alone; a candidate whose first year is negative after fees gets a note saying so.

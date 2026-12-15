@@ -192,29 +192,41 @@ export function lenderDeals(rows, loan, brand, { variableLimit = 3 } = {}) {
  * `panel` limits the market offers; the current lender is always checked, on the panel or not,
  * because a repricing ask needs no accreditation.
  */
+/** Has a tier's offer closed? `tier.until` is its last day ("2027-02-28"); `today` a Date or null. */
+export const tierClosed = (tier, today) => Boolean(today && tier.until && parseDate(tier.until) < dayOf(today));
+
+/**
+ * The tier of a product's cashback offer that a loan ({balance, lvr}) gets, or null: the
+ * largest one it fits by size and LVR, for the `channel` it would be lodged through (see
+ * cashbackAmount). An unknown LVR passes every LVR limit. With `today`, tiers whose offer has
+ * closed are left out. Null too when the offer has no tiers or there is no loan to place.
+ */
+export function cashbackTier(offer, channel = "direct", loan = null, today = null) {
+  if (!offer?.tiers || !loan || !(loan.balance > 0)) return null;
+  const lvrKnown = loan.lvr != null && !Number.isNaN(loan.lvr);
+  let best = null;
+  for (const tier of offer.tiers) {
+    if (channel === "broker" && tier.direct) continue;
+    if (tier.minLoan != null && loan.balance < tier.minLoan) continue;
+    if (tier.maxLoan != null && loan.balance > tier.maxLoan) continue;
+    if (tier.maxLvr != null && lvrKnown && loan.lvr > tier.maxLvr) continue;
+    if (tierClosed(tier, today)) continue;
+    if (!best || tier.amount > best.amount) best = tier;
+  }
+  return best;
+}
+
 /**
  * Dollars of a product's cashback offer to count. `channel` is how the loan would be lodged:
  *  "direct": the borrower applies to the bank, so every offer is open to them;
  *  "broker": only offers whose conditions do not limit them to direct or online applications.
- * With a `loan` ({balance, lvr}) and the offer's `tiers`, the answer is the largest tier the
- * loan fits by size and LVR, and nothing when it fits none. An unknown LVR passes every LVR
- * limit. Without tiers (data built before they were read) or without a loan, it is the low
- * end of the offer, because which tier applies cannot be told.
+ * With a `loan` and the offer's `tiers`, the answer is the tier the loan gets (cashbackTier),
+ * and nothing when it gets none. Without tiers (data built before they were read) or without
+ * a loan, it is the low end of the offer, because which tier applies cannot be told.
  */
-export function cashbackAmount(offer, channel = "direct", loan = null) {
+export function cashbackAmount(offer, channel = "direct", loan = null, today = null) {
   if (!offer) return 0;
-  if (offer.tiers && loan && loan.balance > 0) {
-    const lvrKnown = loan.lvr != null && !Number.isNaN(loan.lvr);
-    let best = 0;
-    for (const tier of offer.tiers) {
-      if (channel === "broker" && tier.direct) continue;
-      if (tier.minLoan != null && loan.balance < tier.minLoan) continue;
-      if (tier.maxLoan != null && loan.balance > tier.maxLoan) continue;
-      if (tier.maxLvr != null && lvrKnown && loan.lvr > tier.maxLvr) continue;
-      best = Math.max(best, tier.amount);
-    }
-    return best;
-  }
+  if (offer.tiers && loan && loan.balance > 0) return cashbackTier(offer, channel, loan, today)?.amount ?? 0;
   if (channel === "broker" && "open" in offer) return offer.open?.min ?? 0;
   return offer.min;
 }
@@ -222,7 +234,10 @@ export function cashbackAmount(offer, channel = "direct", loan = null) {
 export function checkLoan(
   rows,
   loan,
-  { limit = 10, panel = null, fees = null, switchCost = 0, cashback = null, cashbackChannel = "direct", breakCost = 0 } = {},
+  {
+    limit = 10, panel = null, fees = null, switchCost = 0, cashback = null, cashbackChannel = "direct", breakCost = 0,
+    today = new Date(),
+  } = {},
 ) {
   // `fees` is the data's fee map; `loan.annualFee` is what the loan costs to keep today.
   // `cashback` is the data's cashback map when offers are to be counted (see cashbackAmount).
@@ -232,7 +247,7 @@ export function checkLoan(
       switchCost,
       currentAnnualFee: loan.annualFee || 0,
       sameLender: row.brand === loan.lender,
-      cashback: cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan),
+      cashback: cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan, today),
       breakCost,
     });
     return { row, ...gross, net };
@@ -754,6 +769,7 @@ export function scanBook(
       switchCost,
       cashback,
       cashbackChannel,
+      today,
       breakCost: breaking?.cost ?? 0,
     });
     const noMatch = panel ? "no matching published rate on the panel" : "no matching published rate";
@@ -802,7 +818,7 @@ export function scanBook(
       // What matters at rollover is the rate the loan lands on, not the fixed rate it leaves.
       const revert = estimateRevertRate(rows, loan, fees);
       const rolled = revert
-        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel })
+        ? checkLoan(rows, { ...loan, rate: revert.low }, { limit: 1, panel, fees, switchCost, cashback, cashbackChannel, today })
         : { best, atLender };
       const target = rolled.atLender ?? rolled.best;
       const notes = [`fixed until ${isoDay(loan.fixedUntil)}`];
