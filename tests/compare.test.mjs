@@ -103,6 +103,8 @@ test("suggestLenders completes names, aliases and partial words", () => {
   assert.deepEqual(suggestLenders("  ", names), []);
   assert.deepEqual(suggestLenders("zzz", names), []);
   assert.equal(suggestLenders("bank", names, { limit: 2 }).length, 2);
+  // Equal matches keep the caller's order (the page passes lenders with rates first).
+  assert.deepEqual(suggestLenders("r", ["Regional Bank", "Rabobank"]), ["Regional Bank", "Rabobank"]);
 });
 
 test("lenderDeals returns one lender's cheapest products and one fixed rate per term", () => {

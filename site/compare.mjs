@@ -48,6 +48,7 @@ export function resolveLender(input, brandNames) {
 /**
  * Autocomplete: lenders matching what has been typed so far, best match first.
  * Matches the display name, the CDR name and the aliases above ("cba", "commonw" -> CommBank).
+ * Equal matches keep the order of `brandNames`.
  * Every typed word must start a word of the name; a name that starts with the query ranks first.
  */
 export function suggestLenders(input, brandNames, { limit = 8 } = {}) {
@@ -69,7 +70,7 @@ export function suggestLenders(input, brandNames, { limit = 8 } = {}) {
       return { brand, score: Math.min(...names.map(score)) };
     })
     .filter((m) => m.score < Infinity)
-    .sort((a, b) => a.score - b.score || displayName(a.brand).localeCompare(displayName(b.brand)))
+    .sort((a, b) => a.score - b.score) // stable: equal matches keep the caller's order
     .slice(0, limit)
     .map((m) => m.brand);
 }

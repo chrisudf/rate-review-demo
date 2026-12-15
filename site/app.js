@@ -226,7 +226,7 @@ function wireLenderSearch() {
         return li;
       }),
     );
-    if (!options.length) list.append(el("li", { class: "empty", role: "presentation" }, "No lender found"));
+    if (!options.length) list.append(el("li", { class: "empty", role: "option", "aria-disabled": "true" }, "No lender found"));
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
   };
@@ -379,7 +379,9 @@ async function init() {
   for (const b of BRANDS) select.append(el("option", { value: b }, displayName(b)));
 
   // Lenders with rates first, so an equal match never puts a card-only brand on top.
-  ALL_LENDERS = [...BRANDS, ...DATA.brands.map((b) => b.name).filter((n) => !BRANDS.includes(n))];
+  const withoutRates = DATA.brands.map((b) => b.name).filter((n) => !BRANDS.includes(n));
+  withoutRates.sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  ALL_LENDERS = [...BRANDS, ...withoutRates];
   wireLenderSearch();
 
   $("#loan-form").addEventListener("input", () => {
