@@ -119,8 +119,9 @@ are two tables, and your own wins for the same lender and kind of loan:
 
 - yours, entered on the page and saved in the browser (`localStorage`), shared with no one;
 - the shared one in this repository, for everyone who opens the site. It is kept by hand as
-  `site/data/reference-rates.csv` (below) and ships with the header and no lender. A note
-  that used it says "shared reference rate of 2026-12-15".
+  `site/data/reference-rates.csv` (below). It holds nine lenders as read from their own
+  websites on 15 December 2026 (see "What the shared table holds" below) and nothing
+  updates it by itself. A note that used it says "shared reference rate of 2026-12-15".
 
 "Export my rates" downloads your own table as `reference-rates.csv` for a spreadsheet, one
 lender a line, and "Import a file" reads one back: on another computer, from a colleague,
@@ -150,6 +151,26 @@ in the table as "(not in the data)". The tests are stricter with it than the pag
 an import: every lender needs a rate that is a percentage and a date, a source must be a
 web address, and a column they do not know is refused. The weekly refresh does not touch the
 file and publishes it with the rest of `site/`.
+
+What the shared table holds: ANZ, Bank of Melbourne, BankSA, CommBank, ING, Macquarie, NAB,
+St.George and Westpac, each with the page the rates were read from. Most lenders have more
+than one reference rate for the same kind of loan, and the table has room for one, so it
+holds the standard one:
+
+| Lender | In the table | Not in the table |
+| --- | --- | --- |
+| ANZ | Standard Variable index rates | Simplicity PLUS |
+| CommBank | Standard Variable Rate (the same for Digi and Simple) | Extra, Economiser, No Fee |
+| ING | Orange Advantage | Mortgage Simplifier |
+| Macquarie | Standard and Investment Variable Rate | the older "Home Loan" rates |
+| NAB | Tailored (Standard Variable Rate) | Base Variable |
+| St.George, Bank of Melbourne, BankSA | Standard Variable Rate | Basic |
+| Westpac | Rocket (Variable Housing) | Flexi First |
+
+A client on one of the other products has a different reference rate, and the shared one
+would overstate what the loan rolls to. Put that client's rate in the book's
+`reference_rate` column, or enter the lender's rate on the page if all your clients there
+are on the same product: both win over the shared table.
 
 A reference rate moves with every rate change, so each entry
 carries the day it was entered and the note repeats it ("reference rate listed
