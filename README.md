@@ -35,6 +35,15 @@ python -m rates.build --save-raw raw.json   # keep the raw product details too
 python -m rates.build --from-raw raw.json   # rebuild offline from a saved dump
 ```
 
+### Weekly refresh
+
+`.github/workflows/refresh-rates.yml` runs every Tuesday 06:00 Brisbane time (and on demand
+from the Actions tab). It runs the tests, fetches every lender, and runs `python -m rates.check`
+against last week's file: fewer than 70% of last week's rows or lenders, or implausible rates,
+fails the run and the old data stays online. On success it commits `site/data/rates.json` here
+and copies `site/` to `chrisudf.github.io/rate-review/` using the `PAGES_DEPLOY_KEY` secret (a
+deploy key with write access to that repository only).
+
 The site is static (`site/`): `compare.mjs` holds the matching and repayment maths with no DOM,
 `app.js` the page.
 
