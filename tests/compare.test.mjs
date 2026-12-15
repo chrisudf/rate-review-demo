@@ -25,6 +25,8 @@ import {
   estimateBreakCost,
   estimateRevertRate,
   referencesToCsv,
+  referenceRows,
+  namedProduct,
   csvCell,
   feeKey,
   impliedRevertRate,
@@ -1475,10 +1477,10 @@ test("the reference rate table can be exported and read back", () => {
   const text = referencesToCsv(own);
   assert.equal(
     text,
-    'lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source\nANZ,,9.3,,,,\nWestpac,8.77,,,9.6,2026-12-15,"https://example.com/rates?a=1,b=2"\n',
+    'lender,product,OO_PI,OO_IO,INV_PI,INV_IO,updated,source\nANZ,,,9.3,,,,\nWestpac,,8.77,,,9.6,2026-12-15,"https://example.com/rates?a=1,b=2"\n',
   );
   assert.deepEqual(importReferences(text, BRANDS), { table: own, unknown: [], dropped: [] });
-  assert.equal(referencesToCsv({}), "lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source\n");
+  assert.equal(referencesToCsv({}), "lender,product,OO_PI,OO_IO,INV_PI,INV_IO,updated,source\n");
 
   // As a spreadsheet would write it: its own headers, "%" on the rates, day-first dates.
   const sheet = [
@@ -1523,7 +1525,7 @@ test("the reference rate table can be exported and read back", () => {
 test("site/data/reference-rates.csv is a table the page can read", () => {
   const text = readFileSync(new URL("../site/data/reference-rates.csv", import.meta.url), "utf8");
   assert.deepEqual(referenceCsvProblems(text), []);
-  assert.deepEqual(csvHeader(text), ["lender", "oo_pi", "oo_io", "inv_pi", "inv_io", "updated", "source"]);
+  assert.deepEqual(csvHeader(text), ["lender", "product", "oo_pi", "oo_io", "inv_pi", "inv_io", "updated", "source"]);
 });
 
 test("a hand-written reference rates CSV has its faults named", () => {
@@ -1595,6 +1597,129 @@ test("the shared table is read from the CSV file", () => {
 
   const loan = { lender: "Westpac", purpose: "OO", repayment: "PI" };
   assert.deepEqual(referenceFor({}, loan, shared), { rate: 8.52, updated: "2026-12-22", shared: true });
+});
+
+test("a lender can have reference rates for particular products", () => {
+  const written = {
+    Westpac: {
+      OO_PI: 9.33,
+      updated: "2026-12-15",
+      products: {
+        " Flexi First ": { OO_PI: 8.68, INV_IO: 9.49, updated: "2026-12-10", source: "https://example.com/ff" },
+        Empty: { updated: "2026-12-15" },
+        "": { OO_PI: 8.1 },
+      },
+    },
+    "Only products": { products: { Basic: { OO_PI: 8.73 } } },
+    Listed: { OO_PI: 9.1, products: ["x"] },
+    Nothing: { products: { Basic: { OO_PI: "8.73" } } },
+  };
+  const table = cleanReferences(written);
+  assert.deepEqual(table, {
+    Westpac: { OO_PI: 9.33, updated: "2026-12-15", products: { "Flexi First": { OO_PI: 8.68, INV_IO: 9.49, updated: "2026-12-10", source: "https://example.com/ff" } } },
+    "Only products": { updated: null, products: { Basic: { OO_PI: 8.73, updated: null } } },
+    Listed: { OO_PI: 9.1, updated: null },
+  });
+  // One line for the standard rates, one for each product; a lender with products alone has no standard line.
+  assert.deepEqual(referenceRows(table).map((r) => [r.brand, r.product, r.entry.OO_PI]), [
+    ["Listed", null, 9.1],
+    ["Only products", "Basic", 8.73],
+    ["Westpac", null, 9.33],
+    ["Westpac", "Flexi First", 8.68],
+  ]);
+  assert.deepEqual(referenceRows(table, ["Westpac"]).map((r) => r.product), [null, "Flexi First"]);
+  assert.deepEqual(referenceRows(null), []);
+
+  // Out as CSV and back.
+  const own = { Westpac: table.Westpac, ANZ: { updated: null, products: { "Simplicity PLUS": { OO_PI: 8.49, updated: "2026-12-15" } } } };
+  const text = referencesToCsv(own);
+  assert.equal(
+    text,
+    "lender,product,OO_PI,OO_IO,INV_PI,INV_IO,updated,source\nANZ,Simplicity PLUS,8.49,,,,2026-12-15,\nWestpac,,9.33,,,,2026-12-15,\nWestpac,Flexi First,8.68,,,9.49,2026-12-10,https://example.com/ff\n",
+  );
+  assert.deepEqual(importReferences(text, BRANDS), { table: own, unknown: [], dropped: [] });
+  assert.deepEqual(sharedReferences(text, BRANDS), own);
+  assert.deepEqual(referenceCsvProblems(text), []);
+  // A file without the column still reads; a product line is held to the same standard.
+  assert.deepEqual(importReferences("lender,OO_PI\nWestpac,9.33\n", BRANDS).table, { Westpac: { OO_PI: 9.33, updated: null } });
+  assert.deepEqual(referenceCsvProblems("lender,product,OO_PI,updated\nWestpac,Flexi First,0.0868,\n"), [
+    "Westpac (Flexi First): OO_PI is not a percentage such as 8.77",
+    'Westpac (Flexi First): no "updated" date',
+  ]);
+  // A lender written under two names: its products are put together, the later line winning for each.
+  const head = "lender,product,OO_PI,updated\n";
+  assert.deepEqual(sharedReferences(`${head}NAB,,9.27,2026-12-15\nNAB,Base Variable,9.1,2026-12-01\nNational Australia Bank,Base Variable,9.14,2026-12-15\nNational Australia Bank,Other,9.5,2026-12-15\n`, BRANDS), {
+    "NATIONAL AUSTRALIA BANK": {
+      OO_PI: 9.27,
+      updated: "2026-12-15",
+      products: { "Base Variable": { OO_PI: 9.14, updated: "2026-12-15" }, Other: { OO_PI: 9.5, updated: "2026-12-15" } },
+    },
+  });
+
+  assert.equal(namedProduct("Flexi First rate less 0.80%", ["Basic", "Flexi First"]), "Flexi First");
+  assert.equal(namedProduct("FLEXI-FIRST less 0.80", ["Flexi First"]), "Flexi First");
+  assert.equal(namedProduct("Base Variable less 1", ["Base", "Base Variable"]), "Base Variable"); // the longer name
+  assert.equal(namedProduct("basically 7.49", ["Basic"]), null); // whole words only
+  assert.equal(namedProduct("SVR less 1.20", ["Basic", "Flexi First"]), null);
+  assert.equal(namedProduct("", []), null);
+});
+
+test("a product named in the contract takes that product's reference rate", () => {
+  const shared = {
+    Westpac: { OO_PI: 9.33, OO_IO: 9.92, updated: "2026-12-15", products: { "Flexi First": { OO_PI: 8.68, updated: "2026-12-10" } } },
+    ANZ: { OO_PI: 9.14, updated: "2026-12-15", products: { "Simplicity PLUS": { OO_PI: 8.49, updated: "2026-12-15" } } },
+  };
+  const loan = { lender: "Westpac", purpose: "OO", repayment: "PI" };
+  assert.deepEqual(referenceFor(null, loan, shared), { rate: 9.33, updated: "2026-12-15", shared: true });
+  assert.deepEqual(referenceFor(null, loan, shared, "flexi first"), { rate: 8.68, updated: "2026-12-10", shared: true, product: "Flexi First" });
+  // The standard rate does not stand in for a product's: Flexi First has no interest-only rate here.
+  assert.equal(referenceFor(null, { ...loan, repayment: "IO" }, shared, "Flexi First"), null);
+  // A name no table has is ignored, and the user's own line for the product wins.
+  assert.deepEqual(referenceFor(null, loan, shared, "Rocket"), { rate: 9.33, updated: "2026-12-15", shared: true });
+  const own = { Westpac: { updated: null, products: { "flexi first": { OO_PI: 8.7, updated: "2026-12-20" } } } };
+  assert.deepEqual(referenceFor(own, loan, shared, "Flexi First"), { rate: 8.7, updated: "2026-12-20", product: "flexi first" });
+  assert.deepEqual(referenceFor(own, loan, shared), { rate: 9.33, updated: "2026-12-15", shared: true }); // own has no standard line
+
+  assert.deepEqual(contractRevert("Flexi First rate less 0.80%", { loan, shared }), {
+    rate: 7.88, reference: 8.68, margin: 0.8, listed: "2026-12-10", shared: true, product: "Flexi First",
+  });
+  assert.deepEqual(contractRevert("SVR less 1.20%", { loan, shared }), { rate: 8.13, reference: 9.33, margin: 1.2, listed: "2026-12-15", shared: true });
+  // The book's product column names it when the revert rate does not.
+  assert.deepEqual(contractRevert("less 0.80", { loan, shared, product: "Flexi First Option Home Loan" }).rate, 7.88);
+  assert.equal(contractRevert("SVR less 1.20%", { loan, shared, product: "Rocket Repay" }).rate, 8.13);
+  // "PLUS" in a product's name is not a loading.
+  assert.deepEqual(contractRevert("Simplicity PLUS less 0.50", { loan: { ...loan, lender: "ANZ" }, shared }), {
+    rate: 7.99, reference: 8.49, margin: 0.5, listed: "2026-12-15", shared: true, product: "Simplicity PLUS",
+  });
+  // A figure in the contract, or a reference rate on the row, is used as before.
+  assert.deepEqual(contractRevert("7.57 (Flexi First less 1.20)", { loan, shared }), { rate: 7.57, margin: 1.2 });
+  assert.deepEqual(contractRevert("Flexi First less 0.80", { loan, shared, reference: 8.6 }), { rate: 7.8, reference: 8.6, margin: 0.8 });
+  // The product is named but has no rate for this kind of loan: the margin stands alone.
+  assert.deepEqual(contractRevert("Flexi First less 0.80", { loan: { ...loan, repayment: "IO" }, shared }), { margin: 0.8 });
+
+  const today = new Date(2026, 11, 20);
+  const rows = [row({ brand: "Westpac", productId: "v", rate: 6.5 })];
+  const base = { lender: "Westpac", balance: "500000", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI", fixed_until: "2027-03-01", rate: "5.9" };
+  const records = [
+    { ...base, client: "named", revert_rate: "Flexi First less 0.80%" },
+    { ...base, client: "column", revert_rate: "less 0.80%", product: "Flexi First" },
+    { ...base, client: "standard", revert_rate: "SVR less 0.80%" },
+  ];
+  const by = Object.fromEntries(scanBook(records, rows, ["Westpac"], { today, sharedReferences: shared }).map((r) => [r.loan.client, r]));
+  assert.match(by.named.note, /rolls to 7\.88% \(contract: 8\.68% less 0\.80, shared Flexi First reference rate of 2026-12-10\)/);
+  assert.match(by.column.note, /rolls to 7\.88% \(contract: 8\.68% less 0\.80, shared Flexi First reference rate of 2026-12-10\)/);
+  assert.match(by.standard.note, /rolls to 8\.53% \(contract: 9\.33% less 0\.80, shared reference rate of 2026-12-15\)/);
+  assert.equal(by.named.loan.revertProduct, "Flexi First");
+  assert.equal(by.standard.loan.revertProduct, null);
+  const mine = scanBook([records[0]], rows, ["Westpac"], { today, references: own, sharedReferences: shared })[0];
+  assert.match(mine.note, /rolls to 7\.90% \(contract: 8\.70% less 0\.80, flexi first reference rate listed 2026-12-20\)/);
+
+  // A product's line is listed for the notification under its own name.
+  const moves = { Westpac: [{ on: "2026-12-22", since: "2026-12-15", OO_PI: -0.25 }] };
+  assert.deepEqual(sharedToCheck(moves, shared).map((e) => [e.brand, e.product, e.updated, e.kinds[0].rate]), [
+    ["Westpac", undefined, "2026-12-15", 9.33],
+    ["Westpac", "Flexi First", "2026-12-10", 8.68],
+  ]);
 });
 
 test("shared entries made before a move are listed for the notification", () => {

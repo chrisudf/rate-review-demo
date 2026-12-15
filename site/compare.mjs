@@ -648,30 +648,88 @@ export const REFERENCE_KINDS = [
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const referenceRate = (v) => typeof v === "number" && v >= MIN_RATE_PCT && v < 20;
 
+const hasRate = (entry) => REFERENCE_KINDS.some(([kind]) => referenceRate(entry?.[kind]));
+
+// One line of a table: its rates, the day it was entered, where it came from. Null with no rate.
+function cleanEntry(entry) {
+  const kept = {};
+  for (const [kind] of REFERENCE_KINDS) if (referenceRate(entry?.[kind])) kept[kind] = entry[kind];
+  if (!Object.keys(kept).length) return null;
+  kept.updated = typeof entry.updated === "string" && ISO_DAY.test(entry.updated) && parseDate(entry.updated) != null ? entry.updated : null;
+  if (typeof entry.source === "string" && /^https?:\/\//.test(entry.source)) kept.source = entry.source;
+  return kept;
+}
+
 /**
  * A table of reference rates with everything unusable dropped: rates that are not
  * percentages, lenders left with no rate, dates that are not "YYYY-MM-DD" (kept as null).
- * The shape is {brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated, source?}}; it is what the
- * browser stores and what the lines of site/data/reference-rates.csv are read into.
+ * The shape is {brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated, source?, products?}}; it
+ * is what the browser stores and what the lines of site/data/reference-rates.csv are read
+ * into. The rates on the entry itself are the lender's standard reference rates. `products`
+ * holds the ones it sets for particular products, by name, each an entry of its own:
+ * {"Flexi First": {OO_PI: 8.68, updated: "2026-12-15"}}. A lender with only those has
+ * `updated: null` and no rate of its own.
  */
 export function cleanReferences(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const out = {};
   for (const [brand, entry] of Object.entries(value)) {
-    const kept = {};
-    for (const [kind] of REFERENCE_KINDS) if (referenceRate(entry?.[kind])) kept[kind] = entry[kind];
-    if (!Object.keys(kept).length) continue;
-    kept.updated = typeof entry.updated === "string" && ISO_DAY.test(entry.updated) && parseDate(entry.updated) != null ? entry.updated : null;
-    if (typeof entry.source === "string" && /^https?:\/\//.test(entry.source)) kept.source = entry.source;
-    out[brand] = kept;
+    const products = {};
+    const named = entry?.products && typeof entry.products === "object" && !Array.isArray(entry.products) ? entry.products : {};
+    for (const [name, sub] of Object.entries(named)) {
+      const kept = cleanEntry(sub);
+      if (kept && name.trim()) products[name.trim()] = kept;
+    }
+    const standard = cleanEntry(entry);
+    if (!standard && !Object.keys(products).length) continue;
+    out[brand] = { ...(standard ?? { updated: null }), ...(Object.keys(products).length ? { products } : {}) };
   }
   return out;
+}
+
+/**
+ * The lines of a table, as it is shown and written out: [{brand, product, entry}], a
+ * lender's standard rates first (`product` null) and then its products by name. `brands`
+ * gives the lenders and their order; by default all of them, by name.
+ */
+export function referenceRows(table, brands = Object.keys(table ?? {}).sort((a, b) => a.localeCompare(b))) {
+  return brands.flatMap((brand) => {
+    const entry = table?.[brand];
+    const products = entry?.products ?? {};
+    return [
+      ...(hasRate(entry) ? [{ brand, product: null, entry }] : []),
+      ...Object.keys(products)
+        .sort((a, b) => a.localeCompare(b))
+        .map((product) => ({ brand, product, entry: products[product] })),
+    ];
+  });
+}
+
+const nameWords = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * The product, out of `names`, that a piece of text names ("Flexi First rate less 0.80%"
+ * names "Flexi First"): whole words, any case, the longest name when several fit. Null
+ * when it names none.
+ */
+export function namedProduct(text, names) {
+  const hay = ` ${nameWords(text)} `;
+  const fits = [...new Set(names)].filter((name) => nameWords(name) && hay.includes(` ${nameWords(name)} `));
+  return fits.sort((a, b) => nameWords(b).length - nameWords(a).length)[0] ?? null;
+}
+
+// `text` with a product's name put as "reference": "Simplicity PLUS less 0.50" is then not
+// read as a loading, and "7.57 (Flexi First less 1.20)" still names a reference rate.
+function withoutName(text, name) {
+  const words = nameWords(name).split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return String(text ?? "").replace(new RegExp(`(^|[^a-z0-9])${words.join("[^a-z0-9]+")}(?![a-z0-9])`, "i"), "$1 reference ");
 }
 
 // The columns of a reference rates CSV, with the headers each may go by (as parseCsv spells
 // them: "Owner occ. P&I" is "owner_occ_p_i"). The first of each is what referencesToCsv writes.
 const REFERENCE_COLUMNS = {
   lender: ["lender", "bank", "brand", "lender_name"],
+  product: ["product", "product_name", "loan_product", "rate_name", "reference_rate_name"],
   OO_PI: ["oo_pi", "owner_occ_p_i", "owner_occ_pi", "owner_occupied_p_i", "owner_occupied_pi"],
   OO_IO: ["oo_io", "owner_occ_io", "owner_occupied_io"],
   INV_PI: ["inv_pi", "investment_p_i", "investment_pi", "investor_p_i", "investor_pi"],
@@ -681,17 +739,16 @@ const REFERENCE_COLUMNS = {
 };
 
 /**
- * A table as a CSV file, one lender a line, for a spreadsheet: the columns are lender,
- * OO_PI, OO_IO, INV_PI, INV_IO, updated and source. importReferences reads it back on
+ * A table as a CSV file, for a spreadsheet: the columns are lender, product, OO_PI, OO_IO,
+ * INV_PI, INV_IO, updated and source. A lender's standard rates are on a line with no
+ * product, and each of its products on a line of its own. importReferences reads it back on
  * another computer, and it can be put in the repository as site/data/reference-rates.csv.
  */
 export function referencesToCsv(table) {
-  const cleaned = cleanReferences(table);
   const kinds = REFERENCE_KINDS.map(([kind]) => kind);
-  const lines = [["lender", ...kinds, "updated", "source"].join(",")];
-  for (const brand of Object.keys(cleaned).sort((a, b) => a.localeCompare(b))) {
-    const entry = cleaned[brand];
-    lines.push([brand, ...kinds.map((kind) => entry[kind] ?? ""), entry.updated ?? "", entry.source ?? ""].map(csvCell).join(","));
+  const lines = [["lender", "product", ...kinds, "updated", "source"].join(",")];
+  for (const { brand, product, entry } of referenceRows(cleanReferences(table))) {
+    lines.push([brand, product ?? "", ...kinds.map((kind) => entry[kind] ?? ""), entry.updated ?? "", entry.source ?? ""].map(csvCell).join(","));
   }
   return `${lines.join("\n")}\n`;
 }
@@ -701,7 +758,8 @@ export function referencesToCsv(table) {
  * text has no lender column or no rate column, so is not such a file. Rates may carry a
  * "%" and dates may be day first, as a spreadsheet writes them ("15/12/2026"); a date that
  * cannot be read is left out, and the entry then counts as undated. A lender on several
- * lines (one a kind of loan, say) is put together.
+ * lines (one a kind of loan, say) is put together. A line with something in the product
+ * column is that product's, under the lender's `products`.
  */
 function referencesFromCsv(text) {
   const records = parseCsv(text);
@@ -715,7 +773,9 @@ function referencesFromCsv(text) {
   for (const rec of records) {
     const name = rec[column.lender];
     if (!name) continue;
-    const entry = (lenders[name] ??= {});
+    const lender = (lenders[name] ??= {});
+    const product = column.product ? rec[column.product] : "";
+    const entry = product ? ((lender.products ??= {})[product] ??= {}) : lender;
     for (const kind of kinds) {
       const rate = num(rec[column[kind]]);
       if (Number.isFinite(rate)) entry[kind] = rate;
@@ -743,7 +803,8 @@ export function referenceCsvProblems(text) {
   for (const name of header) if (!known.has(name)) problems.push(`unknown column ${name || "(blank)"}`);
   if (problems.length) return problems;
   parseCsv(text).forEach((rec, i) => {
-    const lender = rec[column("lender")] || `line ${i + 2}`;
+    const product = column("product") ? rec[column("product")] : "";
+    const lender = `${rec[column("lender")] || `line ${i + 2}`}${product ? ` (${product})` : ""}`;
     if (!rec[column("lender")]) problems.push(`${lender}: no lender`);
     for (const kind of kinds) {
       const cell = rec[column(kind)];
@@ -762,16 +823,26 @@ export function referenceCsvProblems(text) {
 /**
  * The table that comes with the site: the text of site/data/reference-rates.csv, which may
  * be missing. A lender may be named as in a client book ("NAB"); a name that matches no
- * lender in `brandNames` is kept as typed. A lender written under two names takes the entry
- * with the later `updated` day, the lower one in the file when they are the same.
+ * lender in `brandNames` is kept as typed. A lender written under two names takes, for its
+ * standard rates and for each product, the line with the later `updated` day, the lower one
+ * in the file when they are the same.
  */
 export function sharedReferences(csvText, brandNames) {
   const out = {};
+  const later = (a, b) => (a && (a.updated ?? "") > (b.updated ?? "") ? a : b);
   const typed = cleanReferences(typeof csvText === "string" ? referencesFromCsv(csvText) : null);
   for (const [name, entry] of Object.entries(typed)) {
     const brand = brandNames.includes(name) ? name : resolveLender(name, brandNames) || name;
-    const other = out[brand];
-    if (!other || !((other.updated ?? "") > (entry.updated ?? ""))) out[brand] = entry;
+    if (!out[brand]) {
+      out[brand] = entry;
+      continue;
+    }
+    const { products: before = {}, ...kept } = out[brand];
+    const { products: mine = {}, ...own } = entry;
+    const products = { ...before };
+    for (const [product, sub] of Object.entries(mine)) products[product] = later(products[product], sub);
+    const standard = !hasRate(own) ? kept : !hasRate(kept) ? own : later(kept, own);
+    out[brand] = { ...standard, ...(Object.keys(products).length ? { products } : {}) };
   }
   return out;
 }
@@ -877,18 +948,16 @@ export function notifyLinks(value) {
 
 /**
  * The entries of a table made before a recorded move of their lender's variable rates,
- * by lender name: [{brand, updated, source?, kinds: [{kind, rate, change, on, count}]}],
- * `rate` being the rate entered. For the shared table this is what the weekly notification
- * lists (tools/shared-to-check.mjs).
+ * by lender name: [{brand, product?, updated, source?, kinds: [{kind, rate, change, on,
+ * count}]}], `rate` being the rate entered and `product` there for a product's line. For the
+ * shared table this is what the weekly notification lists (tools/shared-to-check.mjs).
  */
 export function sharedToCheck(moves, table) {
-  return Object.keys(table ?? {})
-    .sort((a, b) => a.localeCompare(b))
-    .flatMap((brand) => {
-      const entry = table[brand];
-      const kinds = entryMoves(moves, brand, entry).map((moved) => ({ ...moved, rate: entry[moved.kind] }));
-      return kinds.length ? [{ brand, updated: entry.updated, ...(entry.source ? { source: entry.source } : {}), kinds }] : [];
-    });
+  return referenceRows(table).flatMap(({ brand, product, entry }) => {
+    const kinds = entryMoves(moves, brand, entry).map((moved) => ({ ...moved, rate: entry[moved.kind] }));
+    const head = { brand, ...(product ? { product } : {}), updated: entry.updated, ...(entry.source ? { source: entry.source } : {}) };
+    return kinds.length ? [{ ...head, kinds }] : [];
+  });
 }
 
 /**
@@ -915,14 +984,30 @@ export function recentMoves(moves, today = new Date(), days = 90) {
  * user's own table first, then in `shared`, the table kept in the repository (the result
  * then has `shared: true`). Lenders do not publish these in the data. Each kind of loan has
  * its own reference rate, so one kind never stands in for another.
+ *
+ * `product` names one of the lender's products ("Flexi First"). When either table has it,
+ * only that product's rates are used and the result carries `product`: the standard rate
+ * does not stand in for a product's. A name neither table has is ignored.
  */
-export function referenceFor(references, loan, shared = null) {
+export function referenceFor(references, loan, shared = null, product = null) {
   if (!loan?.lender) return null;
   const kind = `${loan.purpose}_${loan.repayment}`;
-  const own = references?.[loan.lender];
-  if (referenceRate(own?.[kind])) return { rate: own[kind], updated: own.updated ?? null };
-  const kept = shared?.[loan.lender];
-  return referenceRate(kept?.[kind]) ? { rate: kept[kind], updated: kept.updated ?? null, shared: true } : null;
+  const read = (entry, extra) => (referenceRate(entry?.[kind]) ? { rate: entry[kind], updated: entry.updated ?? null, ...extra } : null);
+  if (product) {
+    const named = (table) => {
+      const products = table?.[loan.lender]?.products ?? {};
+      const name = Object.keys(products).find((key) => nameWords(key) === nameWords(product));
+      return name ? { name, entry: products[name] } : null;
+    };
+    const own = named(references);
+    const kept = named(shared);
+    if (own || kept) {
+      return (
+        (own && read(own.entry, { product: own.name })) ?? (kept && read(kept.entry, { shared: true, product: kept.name })) ?? null
+      );
+    }
+  }
+  return read(references?.[loan.lender], {}) ?? read(shared?.[loan.lender], { shared: true });
 }
 
 /**
@@ -930,13 +1015,25 @@ export function referenceFor(references, loan, shared = null) {
  * the lender's from `references` or `shared` (see referenceFor); the result then carries
  * `listed`, the day that rate was entered (or true when the entry has no date), and
  * `shared: true` when it came from the shared table.
+ *
+ * When the text, or `product` (the book's product column), names one of the lender's
+ * products in a table ("Flexi First less 0.80%"), that product's reference rate is the one
+ * taken and the result carries `product`.
  */
-export function contractRevert(text, { reference = null, loan = null, references = null, shared = null } = {}) {
-  const revert = readRevert(text, reference);
+export function contractRevert(text, { reference = null, loan = null, references = null, shared = null, product = null } = {}) {
+  const names = [references, shared].flatMap((table) => Object.keys(table?.[loan?.lender]?.products ?? {}));
+  const name = namedProduct(`${product ?? ""} ${text ?? ""}`, names);
+  const plain = name ? withoutName(text, name) : text;
+  const revert = readRevert(plain, reference);
   if (!revert || revert.rate != null || reference != null) return revert;
-  const listed = referenceFor(references, loan, shared);
+  const listed = referenceFor(references, loan, shared, name);
   if (!listed) return revert;
-  return { ...readRevert(text, listed.rate), listed: listed.updated ?? true, ...(listed.shared ? { shared: true } : {}) };
+  return {
+    ...readRevert(plain, listed.rate),
+    listed: listed.updated ?? true,
+    ...(listed.shared ? { shared: true } : {}),
+    ...(listed.product ? { product: listed.product } : {}),
+  };
 }
 
 /** "8.77% less 1.20" for a reference rate and a margin below it; "plus" for a loading. */
@@ -954,7 +1051,9 @@ export const marginText = (reference, margin) =>
 export function rollRate(rows, loan, fees = null) {
   if (loan.revertRate > 0) {
     const basis = loan.revertReference != null ? { reference: loan.revertReference, margin: loan.revertMargin } : {};
-    const listed = loan.revertListed ? { listed: loan.revertListed, ...(loan.revertShared ? { shared: true } : {}) } : {};
+    const listed = loan.revertListed
+      ? { listed: loan.revertListed, ...(loan.revertShared ? { shared: true } : {}), ...(loan.revertProduct ? { product: loan.revertProduct } : {}) }
+      : {};
     return { low: loan.revertRate, high: loan.revertRate, count: 0, contract: true, ...basis, ...listed };
   }
   return estimateRevertRate(rows, loan, fees);
@@ -1084,6 +1183,10 @@ export const BOOK_FIELDS = [
       "variable_reference_rate", "index_rate"],
   },
   {
+    key: "product", label: "Loan product (for its reference rate)",
+    names: ["product", "loan_product", "product_name", "product_type", "loan_product_name"],
+  },
+  {
     key: "stay_months", label: "Expected stay (months)",
     names: ["stay_months", "expected_stay", "expected_stay_months", "months_to_stay", "planned_stay", "planned_stay_months",
       "stay", "time_to_stay", "expected_months"],
@@ -1193,12 +1296,13 @@ export function toLoan(rec, brandNames, references = null, shared = null) {
   // Optional columns: the rate the contract rolls to, as a figure or as a margin off the
   // lender's reference rate ("8.77 less 1.20", or "SVR less 1.20" with a reference_rate
   // column or the lender in the reference rates table).
-  const revert = contractRevert(rec.revert_rate, { reference, loan, references, shared });
+  const revert = contractRevert(rec.revert_rate, { reference, loan, references, shared, product: rec.product });
   loan.revertRate = revert?.rate ?? null;
   loan.revertReference = revert?.reference ?? null;
   loan.revertMargin = revert?.margin ?? null;
   loan.revertListed = revert?.listed ?? null;
   loan.revertShared = revert?.shared ?? false;
+  loan.revertProduct = revert?.product ?? null; // the product whose reference rate was taken, if not the standard one
   const problems = [];
   if (!(loan.balance > 0)) problems.push("balance");
   if (!(loan.rate >= MIN_RATE_PCT && loan.rate < 20)) problems.push("rate (as a percentage, e.g. 6.89)");
@@ -1359,8 +1463,8 @@ export function scanBook(
         const listed = !revert.listed
           ? ""
           : revert.shared
-            ? `, shared reference rate${day ? ` of ${day}` : ""}`
-            : `, reference rate listed${day ? ` ${day}` : ""}`;
+            ? `, shared ${revert.product ? `${revert.product} ` : ""}reference rate${day ? ` of ${day}` : ""}`
+            : `, ${revert.product ? `${revert.product} ` : ""}reference rate listed${day ? ` ${day}` : ""}`;
         // A reference rate moves with every rate change: an entry is used, and flagged when
         // the lender's variable rates have moved since it was made, or when it is old.
         const moved = day ? movesSince(moves, loan.lender, `${loan.purpose}_${loan.repayment}`, day) : null;

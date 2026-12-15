@@ -86,6 +86,13 @@ class SharedTest(unittest.TestCase):
         self.assertIn("Still marked from earlier moves: ANZ.", text)
         self.assertNotIn("| ANZ |", text)
 
+    def test_a_products_entry_is_named_with_its_product(self):
+        shared = [{"brand": "Westpac", "product": "Flexi First", "updated": "2026-12-10", "kinds": [{"kind": "OO_PI", "rate": 8.68, "change": -0.25, "on": "2026-12-22"}]}]
+        text = "\n".join(shared_lines([("Westpac", MOVE)], shared))
+        self.assertIn("| Westpac (Flexi First) | Owner occ. P&I | 8.68% | 2026-12-10 | −0.25 by 2026-12-22 | 8.43% |", text)
+        odd = [{"brand": "Westpac", "product": 3, "updated": None, "kinds": [{"kind": "OO_PI", "rate": 8.68, "change": -0.25, "on": "2026-12-22"}]}]
+        self.assertIn("| Westpac | Owner occ. P&I |", "\n".join(shared_lines([("Westpac", MOVE)], odd)))
+
     def test_no_entry_for_these_lenders_is_said_so(self):
         text = message([("ING", MOVE)], shared=[])
         self.assertIn("None of these lenders has an entry in the shared reference rate tables", text)

@@ -66,6 +66,12 @@ def _rate(value) -> str:
     return f"{value:.2f}%" if isinstance(value, (int, float)) else "—"
 
 
+def _who(entry: dict) -> str:
+    """The lender of a shared entry, with the product when the entry is one product's."""
+    product = entry.get("product")
+    return f"{_name(entry['brand'])} ({_name(product)})" if isinstance(product, str) and product.strip() else _name(entry["brand"])
+
+
 def shared_lines(found: list[tuple[str, dict]], shared: list | None) -> list[str]:
     """The part of the message about the shared reference rate tables; nothing when `shared` is None.
 
@@ -87,7 +93,7 @@ def shared_lines(found: list[tuple[str, dict]], shared: list | None) -> list[str
             both = isinstance(rate, (int, float)) and isinstance(change, (int, float))
             since = f"{_change(change)} by {kind.get('on')}" if change else f"moved, last by {kind.get('on')}"
             rows.append(
-                f"| {_name(entry['brand'])} | {LABELS[kind['kind']]} | {_rate(rate)} | {entry.get('updated') or '—'} "
+                f"| {_who(entry)} | {LABELS[kind['kind']]} | {_rate(rate)} | {entry.get('updated') or '—'} "
                 f"| {since} | {_rate(rate + change) if both else '—'} |"
             )
     lines = ["", "### Shared reference rates to check", ""]

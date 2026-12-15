@@ -13,6 +13,7 @@ import {
   dayOf,
   displayName,
   referencesToCsv,
+  referenceRows,
   csvCell,
   feeKey,
   importReferences,
@@ -192,6 +193,7 @@ function readLoan() {
     revertReference: rolls ? (revert.reference ?? null) : null,
     revertListed: rolls ? (revert.listed ?? null) : null,
     revertShared: rolls && Boolean(revert.shared),
+    revertProduct: rolls ? (revert.product ?? null) : null,
     revertMargin: revert?.margin ?? null,
     revertUnread: String(f.get("revertRate") ?? "").trim() !== "" && !rolls, // typed, but not a rate
   };
@@ -269,7 +271,7 @@ function fixedParts(loan, fixed) {
             }${
               !revert.listed
                 ? ""
-                : `, with the reference rate ${revert.shared ? "from the shared file" : "you entered"}${
+                : `, with the ${revert.product ? `${revert.product} ` : ""}reference rate ${revert.shared ? "from the shared file" : "you entered"}${
                     typeof revert.listed === "string" ? `${revert.shared ? ", checked" : ""} on ${shortDate(revert.listed)}` : ""
                   }`
             }).${referenceWarning(loan, revert)}`
@@ -651,16 +653,19 @@ function renderReferences() {
     const what = same ? words(moved[0]) : moved.map((m) => `${kindLabel(m.kind)} ${words(m)}`).join("; ");
     return `${displayName(brand)}'s ${what}, after this was entered: check it is current.`;
   };
-  const old = [...brands.map((b) => [b, REFERENCES[b]]), ...shared.map((b) => [b, SHARED_REFERENCES[b]])].filter(([b, entry]) => flag(b, entry)).length;
+  // A lender's standard rates and each of its products are lines of their own.
+  const own = referenceRows(REFERENCES, brands);
+  const kept = referenceRows(SHARED_REFERENCES, shared);
+  const old = [...own, ...kept].filter((row) => flag(row.brand, row.entry)).length;
   $("#references-count").textContent =
     `Reference rates: ${entered}${shared.length ? `, ${shared.length} from the shared file` : ""}${old ? `, ${old} to check` : ""}`;
-  $("#references-table").hidden = !brands.length && !shared.length;
-  $("#reference-export").disabled = !brands.length;
-  const line = (brand, entry, last) =>
+  $("#references-table").hidden = !own.length && !kept.length;
+  $("#reference-export").disabled = !own.length;
+  const line = ({ brand, product, entry }, last) =>
     el(
       "tr",
       {},
-      el("td", {}, displayName(brand), BRANDS.includes(brand) ? "" : " (not in the data)"),
+      el("td", {}, displayName(brand), product ? ` · ${product}` : "", BRANDS.includes(brand) ? "" : " (not in the data)"),
       ...REFERENCE_KINDS.map(([kind]) => el("td", { class: "num" }, entry[kind] != null ? pct(entry[kind]) : "—")),
       el(
         "td",
@@ -672,12 +677,24 @@ function renderReferences() {
       el("td", {}, last),
     );
   $("#references-table tbody").replaceChildren(
-    ...brands.map((brand) => line(brand, REFERENCES[brand], el("button", { type: "button", "data-remove": brand }, "Remove"))),
-    ...shared.map((brand) => {
-      const source = SHARED_REFERENCES[brand].source;
-      return line(brand, SHARED_REFERENCES[brand], source ? el("a", { href: source, target: "_blank", rel: "noopener" }, "shared file") : "shared file");
+    ...own.map((row) => line(row, el("button", { type: "button", "data-remove": row.brand, "data-product": row.product ?? "" }, "Remove"))),
+    ...kept.map((row) => {
+      const source = row.entry.source;
+      return line(row, source ? el("a", { href: source, target: "_blank", rel: "noopener" }, "shared file") : "shared file");
     }),
   );
+}
+
+/**
+ * Put a line in the user's table, or take it out when `row` is null: the lender's standard
+ * rates, or those of `product` when one is named. A lender left with no line goes.
+ */
+function setReference(brand, product, row) {
+  const { products = {}, ...standard } = REFERENCES[brand] ?? {};
+  const named = { ...products };
+  if (product && row) named[product] = row;
+  else if (product) delete named[product];
+  REFERENCES = cleanReferences({ ...REFERENCES, [brand]: { ...(product ? standard : (row ?? {})), products: named } });
 }
 
 const kindLabel = (kind) => REFERENCE_KINDS.find(([k]) => k === kind)?.[1] ?? kind;
@@ -730,9 +747,12 @@ function wireReferences() {
   const brands = [...BRANDS].sort((a, b) => displayName(a).localeCompare(displayName(b)));
   select.append(...brands.map((brand) => el("option", { value: brand }, displayName(brand))));
   const input = (kind) => $(`#reference-${kind}`);
-  // Choosing a lender that is already in the table shows its rates, ready to change.
+  // Blank for the lender's standard rates; a name for one of its products ("Flexi First").
+  const product = () => $("#reference-product").value.trim();
+  // Choosing a lender, or a product, that is already in the table shows its rates, ready to change.
   const fill = () => {
-    for (const [kind] of REFERENCE_KINDS) input(kind).value = REFERENCES[select.value]?.[kind] ?? "";
+    const entry = product() ? REFERENCES[select.value]?.products?.[product()] : REFERENCES[select.value];
+    for (const [kind] of REFERENCE_KINDS) input(kind).value = entry?.[kind] ?? "";
   };
   const changed = () => {
     saveReferences();
@@ -741,6 +761,7 @@ function wireReferences() {
     if (lastRecords) renderBook(lastRecords);
   };
   select.addEventListener("change", fill);
+  $("#reference-product").addEventListener("change", fill);
   const status = (text) => {
     $("#reference-status").textContent = text;
   };
@@ -775,15 +796,14 @@ function wireReferences() {
       const rate = parseFloat(input(kind).value);
       if (rate >= 1 && rate < 20) entry[kind] = rate;
     }
-    // Saving a lender with every box empty takes it out of the table.
-    if (Object.keys(entry).length) REFERENCES[select.value] = { ...entry, updated: isoDay(dayOf(new Date())) };
-    else delete REFERENCES[select.value];
+    // Saving with every box empty takes the line out of the table.
+    setReference(select.value, product(), Object.keys(entry).length ? { ...entry, updated: isoDay(dayOf(new Date())) } : null);
     changed();
   });
   $("#references-table").addEventListener("click", (e) => {
     const brand = e.target.dataset?.remove;
     if (!brand) return;
-    delete REFERENCES[brand];
+    setReference(brand, e.target.dataset.product, null);
     fill();
     changed();
   });

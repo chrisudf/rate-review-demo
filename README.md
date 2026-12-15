@@ -131,14 +131,16 @@ names are matched as in a client book ("NAB", "Commonwealth Bank"), and the page
 names it could not place.
 
 ```
-lender,OO_PI,OO_IO,INV_PI,INV_IO,updated,source
-Westpac,8.77,,,9.6,2026-12-15,https://www.westpac.com.au/...
-NAB,8.5,,,,15/12/2026,
+lender,product,OO_PI,OO_IO,INV_PI,INV_IO,updated,source
+Westpac,,9.33,,,10.14,2026-12-15,https://www.westpac.com.au/...
+Westpac,Flexi First,8.68,,,9.49,2026-12-15,https://www.westpac.com.au/...
+NAB,,9.27,,,,15/12/2026,
 ```
 
-The columns are the lender, any of `OO_PI`, `OO_IO`, `INV_PI` and `INV_IO` in percent, the
-day the rate was checked and, optionally, the page it came from. A file needs a lender
-column and at least one rate column; the rest are optional. Headers are read loosely
+The columns are the lender, the product (blank for the lender's standard reference rates),
+any of `OO_PI`, `OO_IO`, `INV_PI` and `INV_IO` in percent, the day the rate was checked
+and, optionally, the page it came from. A file needs a lender column and at least one rate
+column; the rest are optional. Headers are read loosely
 ("Lender" or "Bank"; "OO_PI" or "Owner occ. P&I"; "updated", "entered" or "date"), a rate
 may carry a "%", and a date may be day first as a spreadsheet writes it. A row with no date
 comes in undated, and is flagged until it is saved again. A lender on several lines is put
@@ -167,10 +169,24 @@ holds the standard one:
 | St.George, Bank of Melbourne, BankSA | Standard Variable Rate | Basic |
 | Westpac | Rocket (Variable Housing) | Flexi First |
 
-A client on one of the other products has a different reference rate, and the shared one
-would overstate what the loan rolls to. Put that client's rate in the book's
-`reference_rate` column, or enter the lender's rate on the page if all your clients there
-are on the same product: both win over the shared table.
+A client on one of the other products has a different reference rate, and the standard one
+would overstate what the loan rolls to. See "A product's own reference rate" below.
+
+A product's own reference rate. A lender's basic products are often priced off a reference
+rate of their own. A table can hold those beside the standard one: a line with the
+product's name in the `product` column, or "Product" filled in on the page. A product's
+rates are used when the loan names the product, in either of two places:
+
+- the revert rate itself: `Flexi First less 0.80%`, `Simplicity PLUS rate less 0.50`;
+- a `product` column in the book ("Flexi First Option Home Loan"), with the revert rate
+  written as usual (`SVR less 0.80%`, or `less 0.80%`).
+
+The name is matched as whole words, in any case, and the note says which rate was used
+("shared Flexi First reference rate of 2026-12-15"). When the product is in a table but has
+no rate for that kind of loan, the standard rate does not stand in for it: the margin is
+left without a rate and the note asks for one. A product no table has is ignored and the
+standard rate is used, so a name such as "Rocket" costs nothing. Your own line for a
+product wins over the shared one, and a `reference_rate` on the row wins over both.
 
 A reference rate moves with every rate change, so each entry
 carries the day it was entered and the note repeats it ("reference rate listed

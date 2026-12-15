@@ -42,11 +42,14 @@
           with every rate change, so check the date. Rates marked "shared file" come with the
           site; your own entry wins for the same lender and kind of loan. An entry is marked
           "check" when the lender's variable rates have moved since you entered it, or when it
-          is more than 60 days old.
+          is more than 60 days old. A lender's basic products often have a reference rate of
+          their own (Westpac's Flexi First, say): name the product to enter one, and it is
+          used when the contract's revert rate names it ("Flexi First less 0.80").
         </p>
         <p class="muted" id="notify-links" hidden></p>
         <div class="actions" id="reference-form">
           <label class="inline">Lender <select id="reference-lender"></select></label>
+          <label class="inline">Product (blank for the standard rate) <input type="text" id="reference-product" placeholder="e.g. Flexi First" /></label>
           <label class="inline">Owner occ. P&amp;I <input type="number" id="reference-OO_PI" step="0.01" min="1" max="20" /></label>
           <label class="inline">Owner occ. IO <input type="number" id="reference-OO_IO" step="0.01" min="1" max="20" /></label>
           <label class="inline">Investment P&amp;I <input type="number" id="reference-INV_PI" step="0.01" min="1" max="20" /></label>
