@@ -1,7 +1,8 @@
 name: refresh-rates
 
-# Weekly: fetch every lender's CDR home-loan rates, check them, commit the new
-# site/data/rates.json here, then publish site/ to chrisudf.github.io/rate-review/.
+# Weekly: fetch every lender's CDR home-loan rates, check them, read the lenders' reference
+# rates again from their pages, commit the new site/data/rates.json and
+# site/data/reference-rates.csv here, then publish site/ to chrisudf.github.io/rate-review/.
 on:
   schedule:
     - cron: "0 20 * * 1" # Monday 20:00 UTC = Tuesday 06:00 Brisbane
@@ -42,6 +43,24 @@ jobs:
       - name: Check before publishing
         run: python -m rates.check site/data/rates.json --previous "$RUNNER_TEMP/previous.json"
 
+      # Allowed to fail: the shared table then stays as it was, and the page goes on
+      # flagging the entries to check. Lenders whose page cannot be read are in the report.
+      - name: Read the lenders' reference rates again
+        id: references
+        continue-on-error: true
+        run: |
+          if ! python -m rates.references site/data/reference-rates.csv \
+              --rates site/data/rates.json --report "$RUNNER_TEMP/references.md"; then
+            git checkout -- site/data/reference-rates.csv
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/references.md" >> "$GITHUB_STEP_SUMMARY"
+          if git diff --quiet -- site/data/reference-rates.csv; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Did any rate change?
         id: diff
         run: |
@@ -55,20 +74,24 @@ jobs:
               out.write(f"changed={'false' if same else 'true'}\n")
           EOF
 
-      - name: Commit data to this repo
-        if: steps.diff.outputs.changed == 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add site/data/rates.json
-          git commit -m "data: weekly CDR rate refresh $(date -u +%F)"
-          # main may have moved during the fetch (a PR merged).
-          git pull --rebase origin main
-          git push
-
       - name: Keep the old file when nothing changed
         if: steps.diff.outputs.changed != 'true'
         run: git checkout -- site/data/rates.json
+
+      - name: Commit data to this repo
+        if: steps.diff.outputs.changed == 'true' || steps.references.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data/rates.json site/data/reference-rates.csv
+          if [ "${{ steps.diff.outputs.changed }}" = "true" ]; then
+            git commit -m "data: weekly CDR rate refresh $(date -u +%F)"
+          else
+            git commit -m "data: reference rates read again $(date -u +%F)"
+          fi
+          # main may have moved during the fetch (a PR merged).
+          git pull --rebase origin main
+          git push
 
       # Always runs: site code may have changed even when the rates have not.
       - name: Check out the Pages repo
@@ -117,6 +140,11 @@ jobs:
             exit 0
           fi
           cat "$RUNNER_TEMP/moves.md" >> "$GITHUB_STEP_SUMMARY"
+          # Under the moves, what reading the lenders' reference rate pages found.
+          if [ -s "$RUNNER_TEMP/references.md" ]; then
+            printf '\n' >> "$RUNNER_TEMP/moves.md"
+            cat "$RUNNER_TEMP/references.md" >> "$RUNNER_TEMP/moves.md"
+          fi
           title="$(python -m rates.notify site/data/rates.json --previous "$previous" --title)"
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/moves.md"
 

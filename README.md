@@ -118,10 +118,12 @@ Lenders do not publish reference rates in the data, so the tool cannot look one 
 are two tables, and your own wins for the same lender and kind of loan:
 
 - yours, entered on the page and saved in the browser (`localStorage`), shared with no one;
-- the shared one in this repository, for everyone who opens the site. It is kept by hand as
+- the shared one in this repository, for everyone who opens the site:
   `site/data/reference-rates.csv` (below). It holds eleven lenders as read from their own
-  websites on 15 December 2026 (see "What the shared table holds" below) and nothing
-  updates it by itself. A note that used it says "shared reference rate of 2026-12-15".
+  websites on 15 December 2026 (see "What the shared table holds" below). The weekly
+  refresh reads seven of them again from the lender's page and writes what changed; the
+  other four are kept by hand (see "Reading the reference rates again" below). A note that
+  used it says "shared reference rate of 2026-12-15".
 
 "Export my rates" downloads your own table as `reference-rates.csv` for a spreadsheet, one
 lender a line, and "Import a file" reads one back: on another computer, from a colleague,
@@ -200,7 +202,9 @@ carries the day it was entered and the note repeats it ("reference rate listed
 it is current" in the note. Sixty days is `REFERENCE_STALE_DAYS` in `site/compare.mjs`: the
 Reserve Bank's board meets about every six weeks, so by then at least one rate decision has
 gone by. Saving the entry again, or changing `updated` in the shared file, clears the flag.
-Take the rate from the lender's most recent letter or its website.
+Take the rate from the lender's most recent letter or its website. The lines of the shared
+file that the weekly refresh reads from the lender's page are dated again by it every four
+weeks while the page still shows the same figures, so they do not go stale.
 
 The data cannot say what a reference rate is, but it can say when one probably moved. When
 a lender changes its reference rate, every variable rate priced off it moves by the same
@@ -385,7 +389,8 @@ gap alone; a candidate whose first year is negative after fees gets a note sayin
 from the Actions tab). It runs the tests, fetches every lender, and runs `python -m rates.check`
 against last week's file: fewer than 70% of last week's rows or lenders, or implausible rates,
 fails the run and the old data stays online. The build also notes which lenders moved their
-variable rates together since last week's file. On success it commits `site/data/rates.json` here
+variable rates together since last week's file. On success it commits `site/data/rates.json` (and the shared reference rates, when the reading
+described below changed them) here
 and copies `site/` to `chrisudf.github.io/rate-review/` using the `PAGES_DEPLOY_KEY` secret (a
 deploy key with write access to that repository only).
 
@@ -405,6 +410,45 @@ when there is no move the file before did not have, so a second run on a day ope
 second issue. The step is allowed to fail: with issues turned off for the repository the
 data is still published, and only the notification is lost. Close an issue once the shared
 reference rates have been checked.
+
+Reading the reference rates again. After the rates are fetched the refresh runs
+`python -m rates.references site/data/reference-rates.csv --rates site/data/rates.json`,
+which fetches the reference rate page of each lender it knows and compares it with the
+shared table:
+
+| Read by the refresh | Kept by hand, and why |
+| --- | --- |
+| ANZ, CommBank, Westpac, St.George, Bank of Melbourne, BankSA, Bendigo Bank, with their product lines | AMP and ING: the page fills in its figures with a script. Macquarie: the rates are a PDF on a path the site's `robots.txt` closes to programs. NAB: the rates are a PDF and the site refuses this program |
+
+A figure is taken from the cell after a label the program knows, in the lender's own words
+("Rocket Variable Rate"); the labels and addresses are `SOURCES` in `rates/references.py`.
+A line of the table is written only when every figure on it was found, is between 1% and
+20% and is within a point of the figure in the table; its `updated` becomes the day of the
+run. Anything else leaves the line as it was and goes in the report as "could not be
+read", with the reason: the page would not load, a label is gone because the lender
+redesigned the page, a figure looks wrong. Nothing is guessed. CommBank's page shows the
+current rate beside the one "effective from" a date; the second is read once that date has
+come. The program asks each site's `robots.txt` first and fetches nothing it closes, and it
+makes two requests a lender a week under the same name as the data fetch.
+
+A line read with no change keeps its date, except that a date four weeks old is moved to
+the day of the run (the figures were read again and are the same), unless the lender moved
+its variable rates in the last two weeks: then an unchanged page more likely has not been
+updated yet, and the line keeps its "check" flag until the page shows the move or two
+weeks have gone by.
+
+The report is in the run's summary on the Actions tab every week and under the issue's
+table when an issue is opened. The changed table is committed with the rates (or alone, as
+"data: reference rates read again", in a week when no rate changed). The step is allowed
+to fail. To see what it would do without changing the file:
+
+```
+python -m rates.references site/data/reference-rates.csv --dry-run
+```
+
+When a lender redesigns its page, the report names the label that is gone: look at the
+page, put the new label in `SOURCES`, and fill in the line by hand in the meantime. For a
+lender in the "by hand" column, or one not in the table, edit the CSV as before.
 
 People without a GitHub account can be sent the same message by email. It is off until
 these repository secrets are set (Settings, Secrets and variables, Actions):
@@ -505,5 +549,7 @@ node --test tests/compare.test.mjs
 - Break costs are a rule-of-thumb estimate from published fixed rates, not a lender's quote.
   Revert rates are read out of comparison rates, not taken from the client's contract.
 - A lender's reference rate is never in the data. The record of lenders moving their variable
-  rates together says when to check one, not what it is.
+  rates together says when to check one, not what it is. The weekly reading of the lenders'
+  pages covers seven lenders and depends on their pages keeping their wording; a page that
+  changes is reported, not read, and AMP, ING, Macquarie and NAB are always kept by hand.
 - Not credit assistance or advice.
