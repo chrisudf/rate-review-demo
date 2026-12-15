@@ -1,0 +1,92 @@
+name: refresh-rates
+
+# Weekly: fetch every lender's CDR home-loan rates, check them, commit the new
+# site/data/rates.json here, then publish site/ to chrisudf.github.io/rate-review/.
+on:
+  schedule:
+    - cron: "0 20 * * 1" # Monday 20:00 UTC = Tuesday 06:00 Brisbane
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-rates
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Tests
+        run: |
+          python -m unittest discover -s tests -t .
+          node --test tests/compare.test.mjs
+
+      - name: Fetch rates
+        run: |
+          cp site/data/rates.json "$RUNNER_TEMP/previous.json"
+          python -m rates.build
+
+      - name: Check before publishing
+        run: python -m rates.check site/data/rates.json --previous "$RUNNER_TEMP/previous.json"
+
+      - name: Skip when no rate changed
+        id: diff
+        run: |
+          python - "$RUNNER_TEMP/previous.json" <<'EOF'
+          import json, os, sys
+          old = json.load(open(sys.argv[1], encoding="utf-8"))["rows"]
+          new = json.load(open("site/data/rates.json", encoding="utf-8"))["rows"]
+          same = old == new
+          print("rates unchanged since last week" if same else "rates changed")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"changed={'false' if same else 'true'}\n")
+          EOF
+
+      - name: Commit data to this repo
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data/rates.json
+          git commit -m "data: weekly CDR rate refresh $(date -u +%F)"
+          # main may have moved during the fetch (a PR merged).
+          git pull --rebase origin main
+          git push
+
+      - name: Check out the Pages repo
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: chrisudf/chrisudf.github.io
+          ref: master
+          ssh-key: ${{ secrets.PAGES_DEPLOY_KEY }}
+          path: pages
+
+      - name: Publish site/ to /rate-review/
+        if: steps.diff.outputs.changed == 'true'
+        working-directory: pages
+        run: |
+          rm -rf rate-review
+          mkdir rate-review
+          cp -r ../site/. rate-review/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A rate-review
+          if git diff --cached --quiet; then
+            echo "nothing to publish"
+          else
+            git commit -m "rate-review: weekly CDR rate refresh $(date -u +%F)"
+            git push
+          fi
