@@ -185,6 +185,10 @@ costs to move:
   An offer whose wording gives a closing date ("until the application deadline of 28
   February 2027") is dropped from the data once that day has passed, shows "closes 28 Feb
   2027" until then, and stops counting on the page the day after even if the data is older.
+  Where the wording says the cashback goes back if the loan leaves early ("50% of the
+  cashback is repayable if the loan is discharged within 12 months"), the table and the
+  book's note say so. The sums do not change: the tool cannot know when a client will move
+  again.
 
 A reprice at the current lender has no switching cost and earns no cashback. The book scan still flags on the rate
 gap alone; a candidate whose first year is negative after fees gets a note saying so.
@@ -222,7 +226,7 @@ node --test tests/compare.test.mjs
 - Fees are picked by name, like the exclusions, and are an estimate: package fees are counted
   even where the package is optional, and valuation and LMI are not counted. Cashbacks are
   checked for channel, loan size and LVR from the bank's wording, and a cashback the lender takes back if the loan leaves early
-  is not modelled. A data file built before fees were collected shows switching costs only.
+  is stated but not taken off the saving. A data file built before fees were collected shows switching costs only.
 - Break costs are a rule-of-thumb estimate from published fixed rates, not a lender's quote.
   Revert rates are read out of comparison rates, not taken from the client's contract.
 - Not credit assistance or advice.

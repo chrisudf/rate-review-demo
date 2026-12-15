@@ -421,11 +421,42 @@ def cashback_until(text: str) -> str | None:
     return max(days) if days else None
 
 
+_WITHIN = r"\bwithin (?:the first )?(\d{1,2}) (month|year)"
+_TAKEN_BACK = r"(?:repayable|repaid|repay|clawed back|claw ?back|recovered|recover|refunded|refund|returned|forfeited|forfeit)"
+# "50% of the cashback is repayable if the loan is discharged within 12 months"
+_REPAY_SHARE = re.compile(r"(\d{1,3})\s*% of the cashback\b[^.]{0,40}?\b" + _TAKEN_BACK + r"\b[^.]{0,80}?" + _WITHIN, re.IGNORECASE)
+# "The cashback must be repaid if the loan is closed within 2 years"
+_REPAY_ALL = re.compile(r"\b" + _TAKEN_BACK + r"\b[^.]{0,100}?" + _WITHIN, re.IGNORECASE)
+# "conditional on the loan being active for at least 12 months"
+_REPAY_STAY = re.compile(
+    r"\b(?:conditional on|must (?:remain|stay|be kept)|remains?|kept)\b[^.]{0,60}?\b(?:open|active)\b[^.]{0,20}?"
+    r"\b(?:for )?(?:at least |a minimum of )?(\d{1,2}) (month|year)",
+    re.IGNORECASE,
+)
+
+
+def cashback_repayable(text: str) -> dict | None:
+    """When a cashback has to be given back: {"months": 12, "share": 0.5}, or None.
+
+    "months" is how long the loan must stay; "share" is the part repayable if it leaves
+    sooner, left out when the wording gives no figure (then assume all of it).
+    """
+    months = lambda hit, at: int(hit.group(at)) * (12 if hit.group(at + 1).lower() == "year" else 1)
+    if hit := _REPAY_SHARE.search(text or ""):
+        share = int(hit.group(1))
+        if 0 < share <= 100:
+            return {"months": months(hit, 2), "share": share / 100}
+    if hit := _REPAY_ALL.search(text or "") or _REPAY_STAY.search(text or ""):
+        return {"months": months(hit, 1)}
+    return None
+
+
 def product_cashback(product: dict, on: str | None = None) -> dict | None:
     """Cashback offers a refinancing borrower might get, or None.
 
     {"min": dollars, "max": dollars, "info": [the bank's conditions, ...], "open": {...} | None,
-     "tiers": [{"amount", "minLoan"?, "maxLoan"?, "maxLvr"?, "direct"?, "until"?}, ...]}.
+     "tiers": [{"amount", "minLoan"?, "maxLoan"?, "maxLvr"?, "direct"?, "until"?, "repay"?}, ...]}.
+    "repay" is cashback_repayable's reading of the offer: what goes back if the loan leaves early.
     `on` is the day the data was fetched ("2026-12-15"): an offer whose wording gives a closing
     date before it is left out. A later closing date stays on the offer's tiers as "until".
     Banks publish one CASHBACK_OFFER feature per tier ("$2,000 for loans from $400,000",
@@ -452,6 +483,7 @@ def product_cashback(product: dict, on: str | None = None) -> dict | None:
         if on and until and until < on:
             continue
         direct = cashback_direct_only(text)
+        repay = cashback_repayable(text)
         offer_tiers = cashback_tiers(text, values)
         values += [tier["amount"] for tier in offer_tiers]
         amounts += values
@@ -462,6 +494,8 @@ def product_cashback(product: dict, on: str | None = None) -> dict | None:
                 tier["direct"] = True
             if until:
                 tier["until"] = until
+            if repay:
+                tier["repay"] = repay
             # Two amounts published for the same loans (seen: $2,000 and $3,000 both "from
             # $250,000 to $499,999"): one is a typo, so count the lower.
             limits = tuple(tier.get(k) for k in ("minLoan", "maxLoan", "maxLvr", "direct"))

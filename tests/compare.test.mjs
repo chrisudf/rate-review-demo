@@ -26,6 +26,7 @@ import {
   parseDate,
   readPurpose,
   readRepayment,
+  repayText,
   resolveLender,
   scanBook,
   suggestLenders,
@@ -925,4 +926,28 @@ test("a cashback tier whose offer has closed is not counted", () => {
   const scan = (today) => scanBook([base], rows, ["Other"], { cashback, today })[0].target.net.cashback;
   assert.equal(scan(lastDay), 3000);
   assert.equal(scan(dayAfter), 2000);
+});
+
+test("a counted cashback says what goes back if the loan leaves early", () => {
+  assert.equal(repayText({ months: 12, share: 0.5 }), "50% repayable if the loan closes within 12 months");
+  assert.equal(repayText({ months: 24 }), "repayable if the loan closes within 24 months");
+  assert.equal(repayText({ months: 1, share: 1 }), "repayable if the loan closes within 1 month");
+
+  const repay = { months: 12, share: 0.5 };
+  const rows = [row({ brand: "Other", productId: "o", rate: 6.2 }), row({ brand: "Plain", productId: "p", rate: 6.3 })];
+  const cashback = {
+    [feeKey(rows[0])]: { min: 2000, max: 2000, info: [], open: { min: 2000, max: 2000 }, tiers: [{ amount: 2000, minLoan: 250000, repay }] },
+    [feeKey(rows[1])]: { min: 1000, max: 1000, info: [], open: { min: 1000, max: 1000 }, tiers: [{ amount: 1000 }] },
+  };
+  const loan = { ...profile, rate: 7.0, years: 25, lender: "Westpac", balance: 500000 };
+  const counted = checkLoan(rows, loan, { cashback });
+  assert.deepEqual(counted.offers.map((o) => o.repay), [repay, null]);
+  assert.equal(checkLoan(rows, loan).best.repay, null); // not counted, nothing at stake
+  assert.equal(checkLoan(rows, { ...loan, balance: 200000 }, { cashback }).best.repay, null); // too small for the tier
+
+  const base = { client: "a", lender: "", balance: "500000", rate: "7", years_left: "25", lvr: "70", purpose: "OO", repayment: "PI" };
+  const [flagged] = scanBook([base], rows, ["Other", "Plain"], { cashback });
+  assert.equal(flagged.status, "refinance");
+  assert.match(flagged.note, /cashback 50% repayable if the loan closes within 12 months/);
+  assert.doesNotMatch(scanBook([base], rows, ["Other", "Plain"])[0].note ?? "", /repayable/);
 });

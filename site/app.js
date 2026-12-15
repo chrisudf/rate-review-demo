@@ -15,6 +15,7 @@ import {
   monthlyRepayment,
   parseCsv,
   parseDate,
+  repayText,
   resolveLender,
   savings,
   scanBook,
@@ -116,6 +117,10 @@ function feesCell(row, loan) {
   if (offer) {
     // The bank's own conditions: loan size, refinance only, direct applications only.
     cell.append(el("div", { class: "note", title: offer.info.join("\n\n") || "See the lender's terms." }, cashbackText(offer, loan)));
+    // What this loan's tier takes back if the loan leaves early.
+    const today = new Date();
+    const tier = cashbackTier(offer, "broker", loan, today) ?? cashbackTier(offer, "direct", loan, today);
+    if (tier?.repay) cell.append(el("div", { class: "note" }, repayText(tier.repay)));
   }
   return cell;
 }
@@ -246,7 +251,8 @@ function renderCheck() {
               (net.breakEvenMonths > 0
                 ? `; the ${money.format(net.upfront - net.cashback)} it costs to switch` +
                   `${net.cashback ? " after the cashback" : ""} is recovered in ${Math.ceil(net.breakEvenMonths)} months.`
-                : "."),
+                : ".") +
+              (best.repay ? ` The cashback is ${repayText(best.repay)}.` : ""),
         unknown,
       ),
     );
@@ -640,7 +646,7 @@ function csvCell(v) {
 
 /** Fee and net columns of the results CSV; blank where they do not apply or are not published. */
 function netCells(r, target) {
-  if (!target) return ["", "", "", "", "", "", ""];
+  if (!target) return ["", "", "", "", "", "", "", ""];
   const fees = DATA.fees?.[feeKey(target.row)];
   const staying = target.row.brand === r.loan.lender;
   const offer = staying ? null : DATA.cashback?.[feeKey(target.row)];
@@ -654,6 +660,7 @@ function netCells(r, target) {
   const tier = cashbackTier(offer, back ? cashbackMode() || "broker" : "direct", r.loan, today);
   return [
     fees ? fees.upfront : "", fees ? fees.annual : "", back || "", directBack ? "yes" : "", tier?.until ?? "",
+    tier?.repay ? repayText(tier.repay) : "",
     Math.round(net.firstYear), months,
   ];
 }
@@ -661,7 +668,7 @@ function netCells(r, target) {
 function downloadResults() {
   const head = [
     "client", "lender", "balance", "rate", "action", "target_lender", "target_product", "target_rate", "saving_per_year",
-    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "cashback_closes", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "est_break_cost", "clawback_window", "note",
+    "lender_fees_upfront", "lender_fees_per_year", "cashback_offer_from", "cashback_direct_only", "cashback_closes", "cashback_repayable", "net_first_year", "break_even_months", "fixed_until", "est_revert_rate", "est_break_cost", "clawback_window", "note",
   ];
   const lines = [head.join(",")];
   for (const r of lastScan) {

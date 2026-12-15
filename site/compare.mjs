@@ -217,6 +217,15 @@ export function cashbackTier(offer, channel = "direct", loan = null, today = nul
 }
 
 /**
+ * A tier's `repay` ({months, share?}) in words: "50% repayable if the loan closes within 12
+ * months". With no share in the bank's wording, all of it is taken to be at stake.
+ */
+export function repayText(repay) {
+  const share = repay.share != null && repay.share < 1 ? `${Math.round(repay.share * 100)}% repayable` : "repayable";
+  return `${share} if the loan closes within ${repay.months} month${repay.months === 1 ? "" : "s"}`;
+}
+
+/**
  * Dollars of a product's cashback offer to count. `channel` is how the loan would be lodged:
  *  "direct": the borrower applies to the bank, so every offer is open to them;
  *  "broker": only offers whose conditions do not limit them to direct or online applications.
@@ -250,7 +259,9 @@ export function checkLoan(
       cashback: cashbackAmount(cashback?.[feeKey(row)], cashbackChannel, loan, today),
       breakCost,
     });
-    return { row, ...gross, net };
+    // What the counted cashback's conditions take back if the loan leaves early, or null.
+    const repay = net.cashback > 0 ? (cashbackTier(cashback[feeKey(row)], cashbackChannel, loan, today)?.repay ?? null) : null;
+    return { row, ...gross, net, repay };
   };
   const offers = bestOffers(rows, loan, { limit, panel }).map(offer);
   const lenderRow = loan.lender ? bestOffers(rows, loan, { limit: 1, brand: loan.lender })[0] : null;
@@ -809,6 +820,7 @@ export function scanBook(
       const clawback = inClawback && chosen !== atLender;
       if (clawback) notes.push(`${settledNote}: refinancing may claw back commission`);
       if (loan.lvr == null) notes.push("LVR unknown: target assumes the best LVR tier");
+      if (target.repay) notes.push(`cashback ${repayText(target.repay)}`);
       return {
         loan, best, atLender, status: "break", target, annual: chosen.annual, daysLeft, clawback,
         breakCost: breaking.cost, termNet, note: notes.join("; "),
@@ -876,6 +888,7 @@ export function scanBook(
           : `costs take ${Math.ceil(target.net.breakEvenMonths)} months to recover`,
       );
     }
+    if (status === "refinance" && target.repay) notes.push(`cashback ${repayText(target.repay)}`);
     const note = notes.join("; ");
     return { loan, best, atLender, status, target, annual: status === "ok" ? 0 : target.annual, clawback, note };
   });

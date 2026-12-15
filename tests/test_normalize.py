@@ -4,6 +4,7 @@ from rates.build import build
 from rates.normalize import (
     cashback_direct_only,
     cashback_purpose,
+    cashback_repayable,
     cashback_tiers,
     cashback_until,
     duration_months,
@@ -435,6 +436,34 @@ class CashbackClosingTest(unittest.TestCase):
         raw = [{"brand": "Zed Bank", "error": None, "products": [product(features=[cashback("2000", self.BOQ)])]}]
         self.assertIn("Zed Bank|p1", build(raw, "2027-02-28T03:00:00+00:00")["cashback"])
         self.assertEqual(build(raw, "2027-03-02T03:00:00+00:00")["cashback"], {})
+
+
+class CashbackRepayableTest(unittest.TestCase):
+    IMB = (
+        "$2,000 cashback for new purchase or refinance home loans. Loans from $250,000 to $499,999. Max LVR 80%. "
+        "Entitlement to cashback is conditional on the loan being active for at least 12 months. 50% of the cashback is "
+        "repayable if the loan is discharged within 12 months of the settlement date. Excludes: refinance of IMB loans."
+    )
+
+    def test_what_goes_back_and_when(self):
+        self.assertEqual(cashback_repayable(self.IMB), {"months": 12, "share": 0.5})
+        self.assertEqual(cashback_repayable("The cashback must be repaid if the loan is closed within 2 years."), {"months": 24})
+        self.assertEqual(cashback_repayable("We may claw back the payment if you refinance within the first 18 months."), {"months": 18})
+        self.assertEqual(cashback_repayable("Conditional on the loan being active for at least 12 months."), {"months": 12})
+        self.assertEqual(cashback_repayable("The loan must remain open for a minimum of 24 months."), {"months": 24})
+        self.assertIsNone(cashback_repayable("Must settle within 120 days of the loan application date."))
+        self.assertIsNone(cashback_repayable("Paid within 2 months of settlement."))
+        self.assertIsNone(cashback_repayable(""))
+
+    def test_tiers_carry_it(self):
+        got = product_cashback(product(features=[cashback("2000", self.IMB), cashback("1500", "$1,500 cashback for loans of $100,000 or more.")]))
+        self.assertEqual(
+            got["tiers"],
+            [
+                {"amount": 1500, "minLoan": 100000},
+                {"amount": 2000, "minLoan": 250000, "maxLoan": 499999, "maxLvr": 80, "repay": {"months": 12, "share": 0.5}},
+            ],
+        )
 
 
 class BuildTest(unittest.TestCase):
