@@ -136,3 +136,14 @@ jobs:
           python -m rates.mail site/data/rates.json --previous "$RUNNER_TEMP/previous.json" \
             --site https://chrisudf.github.io/rate-review/ \
             --shared "$RUNNER_TEMP/shared-to-check.json"
+
+      # For a Slack, WeCom or Discord channel. Does nothing until CHAT_WEBHOOKS is set.
+      - name: Post to the chat channels
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          CHAT_WEBHOOKS: ${{ secrets.CHAT_WEBHOOKS }}
+        run: |
+          python -m rates.chat site/data/rates.json --previous "$RUNNER_TEMP/previous.json" \
+            --site https://chrisudf.github.io/rate-review/ \
+            --shared "$RUNNER_TEMP/shared-to-check.json"

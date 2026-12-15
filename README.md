@@ -402,6 +402,28 @@ python -m rates.mail site/data/rates.json --previous OLD.json --dry-run
 
 To take someone off the list, edit `NOTIFY_TO`.
 
+The news can go to a chat channel as well: a short post, one line a lender ("Westpac: −0.25
+on all four kinds of loan (2026-12-15 to 2026-12-22)"), then the lenders whose shared
+reference rates to check and a link to the page. Create an incoming webhook for the
+channel and put its address in the `CHAT_WEBHOOKS` secret; several addresses, separated by
+spaces or new lines, post to several channels. `python -m rates.chat` shapes the post for
+the service the address belongs to:
+
+| Address | Service |
+|---|---|
+| `https://hooks.slack.com/...` | Slack |
+| `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...` | WeCom (enterprise WeChat) group robot |
+| `https://discord.com/api/webhooks/...` | Discord |
+| anything else | sent `{"text": ...}`, which Mattermost, Rocket.Chat and Google Chat take |
+
+Ordinary WeChat groups have no webhook, so they cannot be posted to. A post is kept under
+1,800 bytes, the smallest of the services' limits with room to spare: when many lenders
+move at once the first ones are listed and the rest counted. Only `https` addresses are
+used. A webhook address lets anyone post to the channel, so it is a secret and is never
+printed: a failed post names the host only. People join and leave a channel by themselves,
+which makes it the simplest way to let a group follow the moves. `--dry-run` prints the
+post and sends nothing.
+
 The site is static (`site/`): `compare.mjs` holds the matching and repayment maths with no DOM,
 `app.js` the page.
 
