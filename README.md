@@ -119,7 +119,7 @@ are two tables, and your own wins for the same lender and kind of loan:
 
 - yours, entered on the page and saved in the browser (`localStorage`), shared with no one;
 - the shared one in this repository, for everyone who opens the site. It is kept by hand as
-  `site/data/reference-rates.csv` (below). It holds nine lenders as read from their own
+  `site/data/reference-rates.csv` (below). It holds eleven lenders as read from their own
   websites on 15 December 2026 (see "What the shared table holds" below) and nothing
   updates it by itself. A note that used it says "shared reference rate of 2026-12-15".
 
@@ -154,23 +154,28 @@ an import: every lender needs a rate that is a percentage and a date, a source m
 web address, and a column they do not know is refused. The weekly refresh does not touch the
 file and publishes it with the rest of `site/`.
 
-What the shared table holds: ANZ, Bank of Melbourne, BankSA, CommBank, ING, Macquarie, NAB,
-St.George and Westpac, each with the page the rates were read from. Most lenders have more
-than one reference rate for the same kind of loan, and the table has room for one, so it
-holds the standard one:
+What the shared table holds: AMP, ANZ, Bank of Melbourne, BankSA, Bendigo Bank, CommBank,
+ING, Macquarie, NAB, St.George and Westpac, each with the page the rates were read from.
+The line with no product is the lender's standard reference rate; the others are products
+with a reference rate of their own:
 
-| Lender | In the table | Not in the table |
+| Lender | Standard line | Product lines |
 | --- | --- | --- |
-| ANZ | Standard Variable index rates | Simplicity PLUS |
-| CommBank | Standard Variable Rate (the same for Digi and Simple) | Extra, Economiser, No Fee |
-| ING | Orange Advantage | Mortgage Simplifier |
-| Macquarie | Standard and Investment Variable Rate | the older "Home Loan" rates |
-| NAB | Tailored (Standard Variable Rate) | Base Variable |
-| St.George, Bank of Melbourne, BankSA | Standard Variable Rate | Basic |
-| Westpac | Rocket (Variable Housing) | Flexi First |
+| AMP | Standard Reference Rate | `Basic`, `AMP First` |
+| ANZ | Standard Variable index rates | `Simplicity PLUS` |
+| Bendigo Bank | Residential Variable and Investment rates | |
+| CommBank | Standard Variable Rate (the same for Digi and Simple) | `Extra`, `Economiser`, `No Fee` |
+| ING | Orange Advantage | `Mortgage Simplifier` |
+| Macquarie | Standard and Investment Variable Rate | |
+| NAB | Tailored (Standard Variable Rate) | `Base Variable` |
+| St.George, Bank of Melbourne, BankSA | Standard Variable Rate | `Basic` |
+| Westpac | Rocket (Variable Housing) | `Flexi First` |
 
-A client on one of the other products has a different reference rate, and the standard one
-would overstate what the loan rolls to. See "A product's own reference rate" below.
+Not in the table: lines of credit, SMSF and overseas-borrower rates, Macquarie's older
+"Home Loan" rates (the sheet does not say which kind of loan each is for), and lenders that
+publish no reference rate on a public page (Bankwest, BOQ and Suncorp among them, when
+looked for on 15 December 2026). A client on a product that is not here needs the rate in
+the book's `reference_rate` column or in your own table.
 
 A product's own reference rate. A lender's basic products are often priced off a reference
 rate of their own. A table can hold those beside the standard one: a line with the
