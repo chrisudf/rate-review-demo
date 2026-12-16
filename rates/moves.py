@@ -201,7 +201,7 @@ def merge_moves(
 
     `history` is the record in the build before (anything unreadable in it is dropped),
     `found` what rate_moves saw in this one. `on` is the day of this build and `since` the
-    day of the one before: the data is fetched weekly, so a move happened between the two.
+    day of the one before: the data is fetched every few days, so a move happened between the two.
     `since_by` gives an earlier day for lenders compared with held rates.
     Moves older than `keep_days` fall off.
     """

@@ -56,7 +56,7 @@ let BRANDS = [];
 let lastScan = [];
 // Lenders the broker can write loans with: a Set of brand names, or null for every lender.
 let PANEL = null;
-// Panel lenders with no rates in this week's data: kept, so they are still ticked when they are back.
+// Panel lenders with no rates in the current data: kept, so they are still ticked when they are back.
 let PANEL_AWAY = [];
 // "broker" or "borrower": see audience.mjs.
 let AUDIENCE = "broker";
@@ -242,7 +242,7 @@ function cashbackText(offer, loan, brand) {
       ? t("cashback {amount} ({direct} direct)", { amount, direct: money.format(offer.max) })
       : t("cashback {amount}", { amount });
   }
-  // The data can be a week old: an offer that has closed since is not on offer any more.
+  // The data can be some days old: an offer that has closed since is not on offer any more.
   const today = new Date();
   if (offer.tiers.every((tier) => tierClosed(tier, today))) {
     return t("cashback offer closed {date}", { date: shortDate(offer.tiers.map(tierEnds).sort().at(-1)) });

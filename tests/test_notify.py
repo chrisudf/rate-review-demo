@@ -54,7 +54,7 @@ class MessageTest(unittest.TestCase):
 
     def test_lenders_not_fetched_in_full_are_named(self):
         text = message([("Westpac", MOVE)], held={"QBANK": {"on": "2026-12-15", "rows": []}, "Aaa": {}})
-        self.assertIn("Not fetched in full this week, so not fully compared: Aaa, QBANK.", text)
+        self.assertIn("Not fetched in full this time, so not fully compared: Aaa, QBANK.", text)
 
     def test_a_lender_name_cannot_mention_anyone_or_break_the_table(self):
         found = [("Bank @someone | <b>x</b>\n[link]", MOVE)]

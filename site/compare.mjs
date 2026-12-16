@@ -920,7 +920,7 @@ export function staleText(updated, today = new Date(), limit = REFERENCE_STALE_D
 /**
  * What the data says a lender did to its variable rates after a table entry was made.
  * `moves` is rates.json's {brand: [{on, since, OO_PI?, OO_IO?, INV_PI?, INV_IO?}]}: each
- * weekly build records a lender whose variable rates all moved by the same amount since the
+ * build records a lender whose variable rates all moved by the same amount since the
  * build before, which is the sign of a reference rate change (the reference rate itself is
  * not in the data). Returns {change, on, count} for the moves of `kind` ("OO_PI") recorded
  * after `updated`: the net change in percentage points, the day of the last build that saw
@@ -936,7 +936,7 @@ export function movesSince(moves, brand, kind, updated) {
   return { change, on: later.map((m) => m.on).sort().at(-1), count: later.length };
 }
 
-/** "variable rates fell 0.25 by 2026-12-22" for a movesSince result. The data is weekly, hence "by". */
+/** "variable rates fell 0.25 by 2026-12-22" for a movesSince result. The data is fetched every few days, hence "by". */
 export function movedText(moved) {
   if (!moved.change) return t("variable rates moved, last by {on}", { on: moved.on });
   const change = Math.abs(moved.change).toFixed(2);
@@ -985,7 +985,7 @@ export function notifyLinks(value) {
  * The entries of a table made before a recorded move of their lender's variable rates,
  * by lender name: [{brand, product?, updated, source?, kinds: [{kind, rate, change, on,
  * count}]}], `rate` being the rate entered and `product` there for a product's line. For the
- * shared table this is what the weekly notification lists (tools/shared-to-check.mjs).
+ * shared table this is what the notification lists (tools/shared-to-check.mjs).
  */
 export function sharedToCheck(moves, table) {
   return referenceRows(table).flatMap(({ brand, product, entry }) => {

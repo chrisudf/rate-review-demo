@@ -120,7 +120,7 @@ are two tables, and your own wins for the same lender and kind of loan:
 - yours, entered on the page and saved in the browser (`localStorage`), shared with no one;
 - the shared one in this repository, for everyone who opens the site:
   `site/data/reference-rates.csv` (below). It holds eleven lenders as read from their own
-  websites on 15 December 2026 (see "What the shared table holds" below). The weekly
+  websites on 15 December 2026 (see "What the shared table holds" below). The scheduled
   refresh reads seven of them again from the lender's page and writes what changed; the
   other four are kept by hand (see "Reading the reference rates again" below). A note that
   used it says "shared reference rate of 2026-12-15".
@@ -153,7 +153,7 @@ rates" writes it, and it can be edited on GitHub or saved over from Excel. Lende
 be written as in a client book ("NAB"); a name that matches no lender in the data is shown
 in the table as "(not in the data)". The tests are stricter with it than the page is with
 an import: every lender needs a rate that is a percentage and a date, a source must be a
-web address, and a column they do not know is refused. The weekly refresh does not touch the
+web address, and a column they do not know is refused. The scheduled refresh does not touch the
 file and publishes it with the rest of `site/`.
 
 What the shared table holds: AMP, ANZ, Bank of Melbourne, BankSA, Bendigo Bank, CommBank,
@@ -203,12 +203,12 @@ it is current" in the note. Sixty days is `REFERENCE_STALE_DAYS` in `site/compar
 Reserve Bank's board meets about every six weeks, so by then at least one rate decision has
 gone by. Saving the entry again, or changing `updated` in the shared file, clears the flag.
 Take the rate from the lender's most recent letter or its website. The lines of the shared
-file that the weekly refresh reads from the lender's page are dated again by it every four
+file that the scheduled refresh reads from the lender's page are dated again by it every four
 weeks while the page still shows the same figures, so they do not go stale.
 
 The data cannot say what a reference rate is, but it can say when one probably moved. When
 a lender changes its reference rate, every variable rate priced off it moves by the same
-amount, so each weekly build compares the lender's variable rates with the build before
+amount, so each build compares the lender's variable rates with the build before
 (`rates/moves.py`). Rates are matched by product, purpose, repayment type, LVR band and loan
 size; when more than half of the rates for a kind of loan moved by the same amount, that
 is recorded in `rates.json` under `moves`:
@@ -236,7 +236,7 @@ for new customers; a lender can move them all and leave its reference rate alone
 the reference rate and absorb it in the discounts. The record starts empty and fills from
 the first refresh after this is merged.
 
-A lender that cannot be reached has no rates that week, and one whose server fails on
+A lender that cannot be reached has no rates until the next refresh, and one whose server fails on
 single products is missing those, so there would be nothing to compare when they come back.
 The build keeps the last variable rates of every product it could not fetch in `rates.json`
 under `held`, with the day they were seen, and compares against them when the product
@@ -383,13 +383,14 @@ not grouped, so a cashback can still count between them.
 The book scan still flags on the rate
 gap alone; a candidate whose first year is negative after fees gets a note saying so.
 
-### Weekly refresh
+### Scheduled refresh
 
-`.github/workflows/refresh-rates.yml` runs every Tuesday 06:00 Brisbane time (and on demand
-from the Actions tab). It runs the tests, fetches every lender, and runs `python -m rates.check`
-against last week's file: fewer than 70% of last week's rows or lenders, or implausible rates,
+`.github/workflows/refresh-rates.yml` runs every Tuesday and Friday at 06:00 Brisbane time.
+To run it at any other time: Actions tab, "refresh-rates", "Run workflow", or
+`gh workflow run refresh-rates.yml`. It takes about three minutes. It runs the tests, fetches every lender, and runs `python -m rates.check`
+against the file before: fewer than 70% of its rows or lenders, or implausible rates,
 fails the run and the old data stays online. The build also notes which lenders moved their
-variable rates together since last week's file. On success it commits `site/data/rates.json` (and the shared reference rates, when the reading
+variable rates together since that file. On success it commits `site/data/rates.json` (and the shared reference rates, when the reading
 described below changed them) here
 and copies `site/` to `chrisudf.github.io/rate-review/` using the `PAGES_DEPLOY_KEY` secret (a
 deploy key with write access to that repository only).
@@ -429,7 +430,7 @@ read", with the reason: the page would not load, a label is gone because the len
 redesigned the page, a figure looks wrong. Nothing is guessed. CommBank's page shows the
 current rate beside the one "effective from" a date; the second is read once that date has
 come. The program asks each site's `robots.txt` first and fetches nothing it closes, and it
-makes two requests a lender a week under the same name as the data fetch.
+makes two requests a lender each time, under the same name as the data fetch.
 
 A line read with no change keeps its date, except that a date four weeks old is moved to
 the day of the run (the figures were read again and are the same), unless the lender moved
@@ -437,9 +438,9 @@ its variable rates in the last two weeks: then an unchanged page more likely has
 updated yet, and the line keeps its "check" flag until the page shows the move or two
 weeks have gone by.
 
-The report is in the run's summary on the Actions tab every week and under the issue's
+The report is in the run's summary on the Actions tab every time and under the issue's
 table when an issue is opened. The changed table is committed with the rates (or alone, as
-"data: reference rates read again", in a week when the CDR data did not change). The step is allowed
+"data: reference rates read again", when the CDR data did not change). The step is allowed
 to fail. To see what it would do without changing the file:
 
 ```
@@ -563,7 +564,7 @@ in `index.html` is marked `data-i18n` (plain text), `data-i18n-html` (text with 
 or `data-i18n-attr="placeholder"`.
 
 Not translated: lender and product names (they come from the data), the column names and
-file names of CSV files, and what the weekly refresh sends: the issue, the email and the
+file names of CSV files, and what the scheduled refresh sends: the issue, the email and the
 chat post are in English. A book's notes download in the language on screen.
 
 ## Tests
@@ -587,7 +588,7 @@ node --test tests/compare.test.mjs tests/i18n.test.mjs
 - Break costs are a rule-of-thumb estimate from published fixed rates, not a lender's quote.
   Revert rates are read out of comparison rates, not taken from the client's contract.
 - A lender's reference rate is never in the data. The record of lenders moving their variable
-  rates together says when to check one, not what it is. The weekly reading of the lenders'
+  rates together says when to check one, not what it is. The regular reading of the lenders'
   pages covers seven lenders and depends on their pages keeping their wording; a page that
   changes is reported, not read, and AMP, ING, Macquarie and NAB are always kept by hand.
 - Not credit assistance or advice.

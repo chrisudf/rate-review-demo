@@ -15,7 +15,7 @@ export default {
   "Export my rates": "导出我录入的利率",
   "Import a file": "导入文件",
   "Entered": "录入日期",
-  "Between two weekly refreshes these lenders changed most of their variable rates by the same amount, which is what a change of reference rate looks like in the data. It is a reason to look the reference rate up again, not the new rate itself.": "在相邻两次每周更新之间，这些贷款机构把大部分浮动利率调了同样的幅度，参考利率变动在数据里就是这个样子。这只是提醒你该重新查一下参考利率，并不是新的参考利率本身。",
+  "Between two refreshes these lenders changed most of their variable rates by the same amount, which is what a change of reference rate looks like in the data. It is a reason to look the reference rate up again, not the new rate itself.": "在相邻两次更新之间，这些贷款机构把大部分浮动利率调了同样的幅度，参考利率变动在数据里就是这个样子。这只是提醒你该重新查一下参考利率，并不是新的参考利率本身。",
   "Between refreshes": "哪两次更新之间",
   "Check one loan": "查一笔贷款",
   "Scan a client book": "扫描客户名单",
