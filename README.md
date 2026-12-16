@@ -99,7 +99,7 @@ and lenders with packages and basic products give a wide range.
 #### Revert rate from the contract
 
 Where the client's contract or the lender's expiry letter gives the rate, put it in a
-`revert_rate` column (or "Revert rate in the contract" on the one-loan form) and it is used
+`revert_rate` column (or "Rate after the fixed term" on the one-loan form) and it is used
 instead of the estimate: the note reads "rolls to 7.49% (contract)" and the results CSV says
 `contract` in `revert_rate_from`. It also prices a fixed loan at a lender the data has no
 rates for.
@@ -317,7 +317,7 @@ costs to move:
   a fee with no fixed amount, usually legal costs "at cost").
 - **Switching costs** are typed in: the current lender's discharge fee plus government
   registration fees. The $800 default is a placeholder, not a quote.
-- **Current fees** are what the client pays each year today (`annual_fee` in the CSV), so
+- **Yearly fees on this loan** are what the client pays each year today (`annual_fee` in the CSV), so
   leaving a packaged loan for a no-fee one counts in the move's favour.
 
 - **Cashback offers** are listed under the lender's fees (hover for the bank's conditions) and
@@ -346,7 +346,7 @@ costs to move:
   note says which day it missed.
   Where the wording says the cashback goes back if the loan leaves early ("50% of the
   cashback is repayable if the loan is discharged within 12 months"), the table and the
-  book's note say so. The sums change only when "Expected to stay" (one loan) or "Clients
+  book's note say so. The sums change only when "Expected stay" (one loan) or "Clients
   stay" (the book) is filled in: a stay shorter than the bank's period takes the repayable
   part off the cashback counted (half of it for "50% repayable", all of it where the wording
   gives no share), and the note says how much was left out. Blank, nothing is taken off.
@@ -527,6 +527,22 @@ The site is static (`site/`): `compare.mjs` holds the matching and repayment mat
 ```
 python -m http.server 8177 --directory site
 ```
+
+## Borrower and broker views
+
+Two buttons at the top switch between "I'm a borrower" and "I'm a broker". The broker's view is
+the whole tool and the default. The borrower's view is the one-loan check in words meant for the
+person paying the loan: no lender panel, reference rate table or client book. What was typed
+stays when switching, and the sums are the same. A lender panel or reference rates saved in the
+browser are not used in the borrower's view, because they are not visible there; the shared
+reference rates are.
+
+The choice is kept in the browser. `?for=borrower` or `?for=broker` in the address overrides it,
+so `https://chrisudf.github.io/rate-review/?for=borrower&lang=zh` is a link to send to a borrower
+who reads Chinese. It is a view, not a permission: anyone can switch.
+
+In `site/index.html`, `data-for="broker"` marks what a borrower does not see, and
+`data-i18n-borrower="..."` is the text they read instead of an element's own.
 
 ## Languages
 

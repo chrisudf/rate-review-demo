@@ -6,6 +6,7 @@ import { afterEach, test } from "node:test";
 
 import { BOOK_FIELDS, REFERENCE_KINDS, parseCsv, scanBook } from "../site/compare.mjs";
 import { LANGUAGES, N_, TRANSLATIONS, language, locale, setLanguage, startLanguage, t } from "../site/i18n.mjs";
+import { startAudience, switchedAddress } from "../site/audience.mjs";
 import ZH_LOGIC from "../site/lang/zh-logic.mjs";
 import ZH_PAGE from "../site/lang/zh-page.mjs";
 
@@ -32,6 +33,8 @@ function pageKeys(html) {
     if (/\sdata-i18n-html(?=[\s=>]|$)/.test(attrs)) keys.push(collapse(inner));
     else if (/\sdata-i18n(?=[\s=>]|$)/.test(attrs)) keys.push(collapse(decode(inner)));
   }
+  // What a borrower reads in place of an element's own text.
+  for (const [, text] of html.matchAll(/\sdata-i18n-borrower="([^"]*)"/g)) keys.push(decode(text));
   for (const [tag] of html.matchAll(/<[a-z][^>]*\sdata-i18n-attr="[^"]*"[^>]*>/gi)) {
     for (const name of tag.match(/\sdata-i18n-attr="([^"]*)"/)[1].split(",")) {
       const value = tag.match(new RegExp(`\\s${name.trim()}="([^"]*)"`));
@@ -146,4 +149,30 @@ test("the sample book is scanned in Chinese, with the same figures as in English
       assert.deepEqual(result.note.match(/\d+(?:\.\d+)?/g), english[i].note.match(/\d+(?:\.\d+)?/g), `figures of row ${i + 1}`);
     }
   });
+});
+
+test("the view to start in: the address, then the saved choice, then the broker's", () => {
+  assert.equal(startAudience({ search: "?lang=zh&for=borrower", stored: "broker" }), "borrower");
+  assert.equal(startAudience({ search: "?for=Broker", stored: "borrower" }), "broker");
+  assert.equal(startAudience({ search: "?for=banker", stored: "borrower" }), "borrower");
+  assert.equal(startAudience({ stored: "nonsense" }), "broker");
+  assert.equal(startAudience(), "broker");
+});
+
+test("switching replaces the choice in the address, and adds nothing to one without it", () => {
+  const site = "https://example.com/rate-review/";
+  assert.equal(switchedAddress(`${site}?for=borrower&lang=zh#x`, "for", "broker"), `${site}?for=broker&lang=zh#x`);
+  assert.equal(switchedAddress(`${site}?for=borrower&lang=zh`, "lang", "en"), `${site}?for=borrower&lang=en`);
+  assert.equal(switchedAddress(site, "for", "broker"), site);
+});
+
+test("a text for borrowers is only on an element whose text is translated, and never says client", () => {
+  const html = read("index.html");
+  const marked = [...html.matchAll(/<[a-z][^>]*\sdata-i18n-borrower="([^"]*)"[^>]*>/g)];
+  assert.ok(marked.length >= 5);
+  for (const [tag, text] of marked) {
+    assert.match(tag, /\sdata-i18n[\s>]/, tag);
+    assert.doesNotMatch(text, /client/i);
+    assert.doesNotMatch(TRANSLATIONS.zh[decode(text)], /客户/);
+  }
 });

@@ -23,3 +23,16 @@
   needs in a tested function, not inline in the YAML. A new test file has to be added to both
   `tests.yml` and `refresh-rates.yml`.
 - Covered by: `test_same_data_looks_at_more_than_the_rates`.
+
+## 3. Hiding a control also means checking every text that points at it
+
+- **Symptom**: none seen live; found in review of the borrower's view. A borrower could be told
+  to "Check it and enter it again" about a reference rate, with the table to enter it in hidden.
+- **Cause**: the browser check looked for words such as "client" in the results of one loan. This
+  sentence only shows once a lender's rates have moved after the shared entry was checked.
+- **Fix**: the borrower has a sentence of their own there (`forBorrower()` in `referenceWarning`).
+- **Lesson**: when a view hides a part, search the source for every text that mentions it, not
+  the page as it looks today. A choice that the address can set must also be updated in the
+  address when it is changed on the page, or a reload undoes it.
+- Covered by: `switching replaces the choice in the address` in `tests/i18n.test.mjs`. The
+  sentences themselves are not covered by a test.

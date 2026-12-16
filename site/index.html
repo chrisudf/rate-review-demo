@@ -11,16 +11,20 @@
       <div class="wrap">
         <button type="button" id="language" class="language" lang="zh-CN" aria-label="Switch to Chinese">中文</button>
         <h1>Rate Review</h1>
-        <p class="lede" data-i18n>
+        <p class="lede" data-i18n data-i18n-borrower="Are you paying more than you need to on your home loan? Compare your variable rate with what every lender publishes through the Consumer Data Right.">
           Is a client paying more than they need to? Compare their variable rate with what every
           lender publishes through the Consumer Data Right.
         </p>
+        <div class="audience" id="audience" role="group" aria-label="Who is using this page" data-i18n-attr="aria-label">
+          <button type="button" data-audience="borrower" aria-pressed="false" data-i18n>I'm a borrower</button>
+          <button type="button" data-audience="broker" aria-pressed="true" data-i18n>I'm a broker</button>
+        </div>
         <p class="meta" id="data-meta">Loading published rates…</p>
       </div>
     </header>
 
     <main class="wrap">
-      <details class="panel" id="panel">
+      <details class="panel" id="panel" data-for="broker">
         <summary><span id="panel-count">Lender panel: all lenders</span></summary>
         <p class="muted" data-i18n>
           Tick the lenders you can write loans with. Lowest-rate tables and refinance candidates
@@ -34,7 +38,7 @@
         <div id="panel-list" class="checks"></div>
       </details>
 
-      <details class="panel" id="references">
+      <details class="panel" id="references" data-for="broker">
         <summary><span id="references-count">Reference rates: none entered</span></summary>
         <p class="muted" data-i18n>
           Lenders do not publish their reference rates in the data. Enter the ones you need and a
@@ -99,73 +103,96 @@
         </details>
       </details>
 
-      <nav class="tabs" role="tablist">
+      <nav class="tabs" role="tablist" data-for="broker">
         <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="true" data-i18n>Check one loan</button>
         <button role="tab" id="tab-book" aria-controls="panel-book" aria-selected="false" data-i18n>Scan a client book</button>
       </nav>
 
       <section id="panel-check" role="tabpanel" aria-labelledby="tab-check">
-        <form id="loan-form" class="grid">
-          <label><span data-i18n>Current rate (% p.a.)</span>
-            <input name="rate" type="number" step="0.01" min="1" max="15" value="6.89" required />
-          </label>
-          <label><span data-i18n>Loan balance ($)</span>
-            <input name="balance" type="number" step="1000" min="10000" value="600000" required />
-          </label>
-          <label><span data-i18n>Years remaining</span>
-            <input name="years" type="number" step="1" min="1" max="40" value="26" required />
-          </label>
-          <label><span data-i18n>LVR (%)</span>
-            <input name="lvr" type="number" step="1" min="1" max="100" value="72" required />
-          </label>
-          <label><span data-i18n>Purpose</span>
-            <select name="purpose">
-              <option value="OO" data-i18n>Owner occupied</option>
-              <option value="INV" data-i18n>Investment</option>
-            </select>
-          </label>
-          <label><span data-i18n>Repayments</span>
-            <select name="repayment">
-              <option value="PI" data-i18n>Principal &amp; interest</option>
-              <option value="IO" data-i18n>Interest only</option>
-            </select>
-          </label>
-          <label class="wide"><span data-i18n>Current lender (optional)</span>
-            <select name="lender" id="lender-select"><option value="">—</option></select>
-          </label>
-          <label class="check">
-            <input name="offset" id="offset-needed" type="checkbox" /> <span data-i18n>Offset account needed</span>
-          </label>
-          <label><span data-i18n>Fixed rate ends (blank if variable)</span>
-            <input name="fixedUntil" id="fixed-until" type="date" />
-          </label>
-          <label><span data-i18n>Revert rate in the contract (if known)</span>
-            <input name="revertRate" id="revert-rate" type="text" inputmode="decimal" placeholder="7.49 or 8.77 less 1.20" data-i18n-attr="placeholder" />
-          </label>
-          <label><span data-i18n>Current fees ($ a year)</span>
-            <input name="annualFee" type="number" step="1" min="0" value="0" />
-          </label>
-          <label><span data-i18n>Switching costs ($)</span>
-            <input name="switchCost" id="switch-cost" type="number" step="50" min="0" value="800" />
-          </label>
-          <label><span data-i18n>Cashback offers</span>
-            <select name="cashbackMode" id="cashback-mode">
-              <option value="" data-i18n>Not counted</option>
-              <option value="broker" data-i18n>Count, loan lodged by a broker</option>
-              <option value="direct" data-i18n>Count, client applies direct</option>
-            </select>
-          </label>
-          <label><span data-i18n>Expected to stay (months, blank if unknown)</span>
-            <input name="stayMonths" id="stay-months" type="number" step="1" min="0" />
-          </label>
-        </form>
-        <p class="muted" data-i18n>
+        <form id="loan-form" class="loan-form">
+          <fieldset>
+            <legend data-i18n>The loan</legend>
+            <div class="fields">
+              <label><span data-i18n>Current rate</span>
+                <span class="unit after" data-unit="%"><input name="rate" type="number" step="0.01" min="1" max="15" value="6.89" required /></span>
+              </label>
+              <label><span data-i18n>Loan balance</span>
+                <span class="unit before" data-unit="$"><input name="balance" type="number" step="1000" min="10000" value="600000" required /></span>
+              </label>
+              <label><span data-i18n>Years remaining</span>
+                <input name="years" type="number" step="1" min="1" max="40" value="26" required />
+              </label>
+              <label><span>LVR</span>
+                <span class="unit after" data-unit="%"><input name="lvr" type="number" step="1" min="1" max="100" value="72" required /></span>
+                <small data-i18n>Loan ÷ property value</small>
+              </label>
+              <label><span data-i18n>Purpose</span>
+                <select name="purpose">
+                  <option value="OO" data-i18n>Owner occupied</option>
+                  <option value="INV" data-i18n>Investment</option>
+                </select>
+              </label>
+              <label><span data-i18n>Repayments</span>
+                <select name="repayment">
+                  <option value="PI" data-i18n>Principal &amp; interest</option>
+                  <option value="IO" data-i18n>Interest only</option>
+                </select>
+              </label>
+              <label class="wide"><span data-i18n data-i18n-borrower="Your current lender">Current lender</span>
+                <select name="lender" id="lender-select"><option value="">—</option></select>
+                <small data-i18n>Optional: also checks for a lower rate there</small>
+              </label>
+              <label class="check full">
+                <input name="offset" id="offset-needed" type="checkbox" /> <span data-i18n>Offset account needed</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend data-i18n>Fixed rate (skip if variable)</legend>
+            <div class="fields">
+              <label class="wide"><span data-i18n>Fixed rate ends</span>
+                <input name="fixedUntil" id="fixed-until" type="date" />
+              </label>
+              <label class="wide"><span data-i18n>Rate after the fixed term</span>
+                <input name="revertRate" id="revert-rate" type="text" inputmode="decimal" placeholder="7.49 or 8.77 less 1.20" data-i18n-attr="placeholder" />
+                <small data-i18n>From the contract; estimated when left blank</small>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend data-i18n>Costs and cashback</legend>
+            <div class="fields">
+              <label><span data-i18n>Yearly fees on this loan</span>
+                <span class="unit before" data-unit="$"><input name="annualFee" type="number" step="1" min="0" value="0" /></span>
+                <small data-i18n>Package and account fees, total for a year; 0 if none</small>
+              </label>
+              <label><span data-i18n>Switching costs</span>
+                <span class="unit before" data-unit="$"><input name="switchCost" id="switch-cost" type="number" step="50" min="0" value="800" /></span>
+                <small data-i18n>One-off, to leave the current lender</small>
+              </label>
+              <label><span data-i18n>Cashback offers</span>
+                <select name="cashbackMode" id="cashback-mode">
+                  <option value="" data-i18n>Not counted</option>
+                  <option value="broker" data-i18n data-i18n-borrower="Count, applying through a broker">Count, loan lodged by a broker</option>
+                  <option value="direct" data-i18n data-i18n-borrower="Count, applying direct">Count, client applies direct</option>
+                </select>
+              </label>
+              <label><span data-i18n>Expected stay (months)</span>
+                <input name="stayMonths" id="stay-months" type="number" step="1" min="0" />
+                <small data-i18n>With the new lender; blank if unknown</small>
+              </label>
+            </div>
+            <p class="muted" data-i18n data-i18n-borrower="Switching costs are what it takes to leave your current lender: its discharge fee plus government registration fees. $800 is a placeholder, so enter your own figure. The new lender's published set-up and yearly fees are added from the data. Cashback offers are shown but not counted unless you choose to. If you go through a broker, offers that say they are for direct or online applications are left out.">
           Switching costs are what it takes to leave the current lender: its discharge fee plus
           government registration fees. $800 is a placeholder, so enter your own figure. The new
           lender's published set-up and yearly fees are added from the data. Cashback offers are
           shown but not counted unless you choose to. For a loan lodged by a broker, offers
           that say they are for direct or online applications are left out.
         </p>
+          </fieldset>
+        </form>
 
         <section class="finder" aria-labelledby="finder-title">
           <h2 id="finder-title" data-i18n>Best deal at one lender</h2>
@@ -215,7 +242,7 @@
         </div>
       </section>
 
-      <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" hidden>
+      <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" data-for="broker" hidden>
         <p data-i18n-html>
           Upload a CSV of home loans. The file is read in your browser and never uploaded.
           Columns: <code>client, lender, balance, rate, years_left, lvr, purpose, repayment</code>.
