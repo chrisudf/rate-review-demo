@@ -6,7 +6,7 @@
 The email is the message of rates/notify.py: the lenders that moved their variable rates
 together since the build before. With no such move nothing is sent.
 
-Where to send it comes from the environment (repository secrets, in the weekly workflow):
+Where to send it comes from the environment (repository secrets, in the refresh workflow):
 
     SMTP_HOST      the mail server
     SMTP_PORT      587 by default; 465 means TLS from the first byte

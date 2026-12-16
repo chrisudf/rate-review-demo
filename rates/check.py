@@ -31,7 +31,7 @@ def same_data(new: dict, previous: dict) -> bool:
     """Whether a build has nothing to publish that the one before did not have.
 
     Not only the rates: a lender can change a fee or a cashback offer, and a product whose
-    rates have to be held can appear, in a week when no rate moves.
+    rates have to be held can appear, in a refresh when no rate moves.
     """
     return all(new.get(part) == previous.get(part) for part in PUBLISHED)
 
@@ -49,7 +49,7 @@ def problems(new: dict, previous: dict | None) -> list[str]:
     rows = new.get("rows", [])
     if len(rows) < MIN_ROWS:
         out.append(f"only {len(rows)} rows (minimum {MIN_ROWS})")
-    # Absolute floors too, so a slow decline can't ratchet down week by week.
+    # Absolute floors too, so a slow decline can't ratchet down refresh by refresh.
     if _lenders(new) < MIN_LENDERS:
         out.append(f"only {_lenders(new)} lenders (minimum {MIN_LENDERS})")
     present = {row["brand"] for row in rows}

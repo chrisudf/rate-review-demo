@@ -1,6 +1,6 @@
 // Which entries of the shared reference rate table were made before a recorded move of
 // their lender's variable rates: what the page marks "check" for that reason. Printed as
-// JSON for the weekly notification (rates/notify.py --shared).
+// JSON for the notification (rates/notify.py --shared).
 //
 //   node tools/shared-to-check.mjs              # reads site/data
 //   node tools/shared-to-check.mjs some/folder  # rates.json and reference-rates.csv in there

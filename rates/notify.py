@@ -8,7 +8,7 @@
 reference rate tables made before a move. The message then lists the ones these lenders have.
 
 Prints nothing when the build recorded no move that the build before did not already have,
-so running twice on a day says nothing the second time. The weekly workflow opens a GitHub
+so running twice on a day says nothing the second time. The refresh workflow opens a GitHub
 issue with the message: whoever watches the repository's issues is told by GitHub.
 """
 
@@ -114,7 +114,7 @@ def shared_lines(found: list[tuple[str, dict]], shared: list | None) -> list[str
     return lines
 
 
-ISSUE_FOOTER = "Opened by the weekly refresh. Close it once the shared reference rates have been checked."
+ISSUE_FOOTER = "Opened by the scheduled refresh. Close it once the shared reference rates have been checked."
 
 
 def message(
@@ -126,7 +126,7 @@ def message(
 ) -> str:
     # One line a paragraph: GitHub keeps the line breaks of an issue as they are written.
     lines = [
-        "These lenders changed most of their variable rates by the same amount between two weekly refreshes. "
+        "These lenders changed most of their variable rates by the same amount between two refreshes. "
         "That is what a change of reference rate looks like in the data: "
         "a reason to look the reference rate up again, not the new rate itself.",
         "",
@@ -146,7 +146,7 @@ def message(
     lines += shared_lines(found, shared)
     if held:
         names = ", ".join(sorted((_name(brand) for brand in held), key=str.lower))
-        lines += ["", f"Not fetched in full this week, so not fully compared: {names}. Their last rates are held and compared when they are back."]
+        lines += ["", f"Not fetched in full this time, so not fully compared: {names}. Their last rates are held and compared when they are back."]
     lines += ["", footer]
     return "\n".join(lines) + "\n"
 

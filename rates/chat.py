@@ -7,7 +7,7 @@ The post is a short form of the message of rates/notify.py: which lenders moved 
 variable rates together since the build before, a line each. With no such move nothing is
 posted.
 
-CHAT_WEBHOOKS (a repository secret, in the weekly workflow) holds the webhook addresses,
+CHAT_WEBHOOKS (a repository secret, in the refresh workflow) holds the webhook addresses,
 separated by spaces, commas or new lines. What is sent depends on whose address it is:
 
     hooks.slack.com         Slack

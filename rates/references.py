@@ -15,8 +15,8 @@ look.
 
 A line's `updated` date is the day its figures were last taken from the lender's page. It
 moves when a figure changed. It also moves when the line was read unchanged and its date
-is four weeks old, so that a line read every week never turns "60 days old: check"; but
-not within two weeks of a move of the lender's variable rates in the weekly record, when
+is four weeks old, so that a line read at every refresh never turns "60 days old: check"; but
+not within two weeks of a move of the lender's variable rates in the record of moves, when
 an unchanged page more likely means the lender has not updated it yet. A line the record
 flags "to check" so keeps the flag until the page shows the move or has had time to.
 
@@ -532,7 +532,7 @@ def refresh(text: str, today: date, load=None, moves: dict | None = None) -> tup
 
 
 def report(outcomes: list[Outcome], today: date) -> str:
-    """What the reading found, in Markdown: for the run's summary and the weekly issue."""
+    """What the reading found, in Markdown: for the run's summary and the issue."""
     by = {status: [o for o in outcomes if o.status == status] for status in ("changed", "confirmed", "failed", "same", "by hand")}
     lines = [f"### Reference rates read again from the lenders' pages ({today.isoformat()})", ""]
     if by["changed"]:
