@@ -99,7 +99,7 @@ and lenders with packages and basic products give a wide range.
 #### Revert rate from the contract
 
 Where the client's contract or the lender's expiry letter gives the rate, put it in a
-`revert_rate` column (or "Revert rate in the contract" on the one-loan form) and it is used
+`revert_rate` column (or "Rate after the fixed term" on the one-loan form) and it is used
 instead of the estimate: the note reads "rolls to 7.49% (contract)" and the results CSV says
 `contract` in `revert_rate_from`. It also prices a fixed loan at a lender the data has no
 rates for.
@@ -346,7 +346,7 @@ costs to move:
   note says which day it missed.
   Where the wording says the cashback goes back if the loan leaves early ("50% of the
   cashback is repayable if the loan is discharged within 12 months"), the table and the
-  book's note say so. The sums change only when "Expected to stay" (one loan) or "Clients
+  book's note say so. The sums change only when "Expected stay" (one loan) or "Clients
   stay" (the book) is filled in: a stay shorter than the bank's period takes the repayable
   part off the cashback counted (half of it for "50% repayable", all of it where the wording
   gives no share), and the note says how much was left out. Blank, nothing is taken off.
