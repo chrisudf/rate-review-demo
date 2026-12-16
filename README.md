@@ -53,6 +53,14 @@ On "Check one loan", type a lender (autocomplete knows names, CDR names and shor
 "cba") to see its cheapest variable products and its cheapest fixed rate per term for that loan.
 Lenders without usable data are still listed, marked "no rates", so a search explains the gap.
 
+Two notes keep the answer from misleading, here and on the current lender's line of the check:
+
+- **Hidden by the offset tick**: when the lender has a cheaper variable product without an offset
+  account, it is named ("Without an offset account ANZ has a lower rate: 7.29%").
+- **List price**: a rate a full point or more above the middle of the market for that loan (the
+  median of every lender's cheapest match) is marked as possibly the price before discounts.
+  ANZ's standard variable and Great Southern Bank are published that way.
+
 ### Lender panel
 
 "Lender panel" at the top of the page lists every lender with rates. Tick the ones you can write
