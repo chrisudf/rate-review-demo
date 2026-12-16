@@ -36,3 +36,16 @@
   address when it is changed on the page, or a reload undoes it.
 - Covered by: `switching replaces the choice in the address` in `tests/i18n.test.mjs`. The
   sentences themselves are not covered by a test.
+
+## 4. A filter that hides a better answer has to say so
+
+- **Symptom**: with "Offset account needed" ticked, ANZ showed 8.34% as its best variable rate and
+  nothing else. It read as wrong data; the data was right.
+- **Cause**: ANZ's cheaper product (7.29%) has no offset account, so the filter dropped it without
+  a word. And the 8.34% is the price ANZ publishes before any discount.
+- **Fix**: `cheaperWithoutOffset` names the hidden product; `listPriceAgainst` marks a rate a point
+  or more above the middle of the market.
+- **Lesson**: a right number can still mislead. When a filter removes the cheapest match, show what
+  it removed. Published rates are not all the same kind: some are list prices.
+- Covered by: `cheaperWithoutOffset names the product an offset request hides`,
+  `listPriceAgainst marks a rate a point or more above the middle of the market`.

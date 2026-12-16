@@ -10,6 +10,7 @@ import {
   bestOffers,
   cashbackAmount,
   cashbackTier,
+  cheaperWithoutOffset,
   checkFixedLoan,
   checkLoan,
   cleanReferences,
@@ -35,6 +36,7 @@ import {
   lastSettlement,
   lenderDeals,
   lenderGroup,
+  listPriceAgainst,
   mapColumns,
   marginText,
   matches,
@@ -207,6 +209,32 @@ test("lenderDeals returns one lender's cheapest products and one fixed rate per 
   assert.deepEqual(got.fixed.map((r) => [r.fixedMonths, r.rate]), [[12, 6.45], [36, 6.2]]);
   assert.deepEqual(lenderDeals(rows, profile, "Nobody"), { variable: [], fixed: [] });
   assert.equal(lenderDeals(rows, profile, "A", { variableLimit: 1 }).variable.length, 1);
+});
+
+test("cheaperWithoutOffset names the product an offset request hides", () => {
+  const rows = [
+    row({ brand: "A", product: "Full", rate: 8.34, offset: true }),
+    row({ brand: "A", product: "Basic", rate: 7.29 }),
+    row({ brand: "A", product: "Low LVR", rate: 6.5, lvrMax: 10 }),
+    row({ brand: "B", product: "Elsewhere", rate: 5.5 }),
+    row({ brand: "C", product: "Offset is cheapest", rate: 6.4, offset: true }),
+    row({ brand: "C", product: "Basic", rate: 6.4 }),
+    row({ brand: "D", product: "Only without", rate: 6.6 }),
+  ];
+  const wants = { ...profile, offset: true };
+  assert.equal(cheaperWithoutOffset(rows, wants, "A").product, "Basic");
+  assert.equal(cheaperWithoutOffset(rows, wants, "C"), null);
+  assert.equal(cheaperWithoutOffset(rows, wants, "D").product, "Only without");
+  assert.equal(cheaperWithoutOffset(rows, profile, "A"), null); // nothing is hidden
+});
+
+test("listPriceAgainst marks a rate a point or more above the middle of the market", () => {
+  const rows = [6.2, 6.4, 6.6, 6.8, 8.3].map((rate, i) => row({ brand: `L${i}`, rate }));
+  assert.equal(listPriceAgainst(rows, profile, 8.3), 6.6);
+  assert.equal(listPriceAgainst(rows, profile, 7.6), 6.6);
+  assert.equal(listPriceAgainst(rows, profile, 7.59), null);
+  assert.equal(listPriceAgainst(rows.slice(1), profile, 8.3), null); // four lenders: no middle to speak of
+  assert.equal(listPriceAgainst([...rows, row({ brand: "L5", rate: 7.0 })], profile, 8.3).toFixed(2), "6.70");
 });
 
 test("parseCsv handles quotes, CRLF, BOM and blank lines", () => {

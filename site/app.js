@@ -3,6 +3,7 @@ import {
   applyColumns,
   cashbackAmount,
   cashbackTier,
+  cheaperWithoutOffset,
   checkFixedLoan,
   checkLoan,
   cleanReferences,
@@ -19,6 +20,7 @@ import {
   importReferences,
   isoDay,
   lenderDeals,
+  listPriceAgainst,
   mapColumns,
   missingColumns,
   monthlyRepayment,
@@ -625,6 +627,7 @@ function renderCheck() {
               : t("{lender} publishes no matching variable rate.", { lender }),
           ),
     );
+    parts.push(...lenderNotes(loan, loan.lender, atLender?.row));
   }
   parts.push(el("p", { class: "muted" }, t("Current repayment ≈ {amount}/month.", { amount: money.format(now) })));
   summary.replaceChildren(...parts);
@@ -663,6 +666,35 @@ function whyNoRates(brand) {
     : t("{lender} publishes no comparable home-loan rates in this data.", { lender });
 }
 
+/** What to know about a lender's published rate: a cheaper product without offset, a list price. */
+function lenderNotes(loan, brand, best) {
+  const lender = displayName(brand);
+  const notes = [];
+  const hidden = cheaperWithoutOffset(DATA.rows, loan, brand);
+  if (hidden) {
+    const at = { lender, rate: pct(hidden.rate), product: hidden.product };
+    const text = best
+      ? t("Without an offset account {lender} has a lower rate: <strong>{rate}</strong> ({product}).", at)
+      : t("Without an offset account {lender} has a variable rate of <strong>{rate}</strong> ({product}).", at);
+    notes.push(el("p", { class: "callout" }, ...withStrong(text)));
+  }
+  const middle = best ? listPriceAgainst(DATA.rows, loan, best.rate) : null;
+  if (middle != null) {
+    notes.push(
+      el(
+        "p",
+        { class: "callout" },
+        t("{rate} is well above the middle of the market for this loan ({middle}), so it may be the price before discounts. Ask {lender} what it would really charge before you compare.", {
+          rate: pct(best.rate),
+          middle: pct(middle),
+          lender,
+        }),
+      ),
+    );
+  }
+  return notes;
+}
+
 function renderLender() {
   const summary = $("#lender-summary");
   const table = $("#lender-table");
@@ -680,7 +712,10 @@ function renderLender() {
 
   const { variable, fixed } = lenderDeals(DATA.rows, loan, picked);
   if (!variable.length && !fixed.length) {
-    return summary.replaceChildren(el("p", {}, t("{lender} publishes no rate that matches this loan.", { lender: name })));
+    return summary.replaceChildren(
+      el("p", {}, t("{lender} publishes no rate that matches this loan.", { lender: name })),
+      ...lenderNotes(loan, picked, null),
+    );
   }
   const parts = [];
   const best = variable[0];
@@ -716,6 +751,7 @@ function renderLender() {
   } else {
     parts.push(el("p", {}, t("{lender} publishes no variable rate that matches this loan; fixed rates are below.", { lender: name })));
   }
+  parts.push(...lenderNotes(loan, picked, best));
   if (fixed.length) {
     const low = fixed.reduce((a, b) => (b.rate < a.rate ? b : a));
     parts.push(
@@ -729,6 +765,9 @@ function renderLender() {
         }),
       ),
     );
+  }
+  if (best) {
+    parts.push(el("p", { class: "muted" }, t("These are published rates. A bank can often go lower for one customer, so ask for its price before you decide.")));
   }
   summary.replaceChildren(...parts);
 
