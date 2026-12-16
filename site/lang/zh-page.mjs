@@ -244,4 +244,17 @@ export default {
   " Lender fees are not in this data yet, so net figures count switching costs only.": "这份数据里还没有贷款机构的收费，所以净节省只算了转贷成本。",
   "Offset information is not in this data yet.": "这份数据里还没有 offset 对冲账户的信息。",
   "Cashback offers are not in this data yet.": "这份数据里还没有返现优惠。",
+  // What a borrower reads in place of the broker's text.
+  "Are you paying more than you need to on your home loan? Compare your variable rate with what every lender publishes through the Consumer Data Right.": "你的房贷是不是多付了利息？把你的浮动利率，和每家贷款机构通过 Consumer Data Right 公布的利率比一比。",
+  "Who is using this page": "谁在用这个页面",
+  "I'm a borrower": "我是还款人",
+  "I'm a broker": "我是 broker",
+  "LVR (%): loan ÷ property value": "LVR（%）：贷款 ÷ 房产价值",
+  "Your current lender (optional)": "你现在的贷款机构（可不填）",
+  "Rate after the fixed term, from your contract (if known)": "固定期结束后的利率（合同里有，知道就填）",
+  "Count, applying through a broker": "计入，通过 broker 申请",
+  "Count, applying direct": "计入，自己直接申请",
+  "How long you expect to stay (months, blank if unknown)": "你预计在新贷款机构待多久（月，不知道就留空）",
+  "Switching costs are what it takes to leave your current lender: its discharge fee plus government registration fees. $800 is a placeholder, so enter your own figure. The new lender's published set-up and yearly fees are added from the data. Cashback offers are shown but not counted unless you choose to. If you go through a broker, offers that say they are for direct or online applications are left out.": "转贷成本是离开你现在的贷款机构要花的钱：它的贷款注销费，加上政府的登记费。$800 只是占位的数字，请填你自己的。新贷款机构公布的开办费和年费会从数据里加上。返现优惠会显示出来，但除非你选择计入，否则不算进去。如果通过 broker 申请，写明只限直接申请或网上申请的优惠不算。",
+  " Write the figure (\"7.49\") or the reference rate and the margin (\"8.77 less 1.20\").": "请写具体数字（“7.49”），或参考利率和差额（“8.77 less 1.20”）。",
 };

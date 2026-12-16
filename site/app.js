@@ -43,6 +43,7 @@ import {
   tierClosed,
   tierEnds,
 } from "./compare.mjs";
+import { startAudience, storeAudience, storedAudience } from "./audience.mjs";
 import { LANGUAGES, N_, language, locale, setLanguage, startLanguage, storeLanguage, storedLanguage, t } from "./i18n.mjs";
 
 // Money reads the same in both languages: "$2,548".
@@ -57,6 +58,13 @@ let lastScan = [];
 let PANEL = null;
 // Panel lenders with no rates in this week's data: kept, so they are still ticked when they are back.
 let PANEL_AWAY = [];
+// "broker" or "borrower": see audience.mjs.
+let AUDIENCE = "broker";
+const forBorrower = () => AUDIENCE === "borrower";
+// A borrower does not see the lender panel or the table of entered reference rates, so one
+// filled in earlier in this browser must not change their results unseen.
+const activePanel = () => (forBorrower() ? null : PANEL);
+const ownReferences = () => (forBorrower() ? {} : REFERENCES);
 const PANEL_KEY = "rate-review.panel";
 // Lenders' reference rates as the user entered them: {brand: {OO_PI?, OO_IO?, INV_PI?, INV_IO?, updated}}.
 let REFERENCES = {};
@@ -100,8 +108,9 @@ const ENGLISH = new WeakMap();
 /**
  * Put the text index.html holds into the language in use. An element marked data-i18n is
  * text only; one marked data-i18n-html has tags inside, and its translation carries the same
- * ones; data-i18n-attr names the attributes to translate. Text that changes with the data
- * is not marked: the render functions write it.
+ * ones; data-i18n-attr names the attributes to translate. data-i18n-borrower is the text a
+ * borrower gets instead. Text that changes with the data is not marked: the render functions
+ * write it.
  */
 function translatePage() {
   const english = (node, name, read) => {
@@ -112,7 +121,8 @@ function translatePage() {
   };
   const squeeze = (text) => text.replace(/\s+/g, " ").trim();
   for (const node of document.querySelectorAll("[data-i18n]")) {
-    node.textContent = t(english(node, "text", () => squeeze(node.textContent)));
+    const text = english(node, "text", () => squeeze(node.textContent));
+    node.textContent = t((forBorrower() && node.getAttribute("data-i18n-borrower")) || text);
   }
   for (const node of document.querySelectorAll("[data-i18n-html]")) {
     node.innerHTML = t(english(node, "html", () => squeeze(node.innerHTML)));
@@ -133,6 +143,15 @@ function renderLanguageButton() {
   button.setAttribute("aria-label", t(other.label));
 }
 
+/** The view of whoever is reading. A borrower has the one-loan check only. */
+function renderAudience() {
+  document.documentElement.dataset.audience = AUDIENCE;
+  for (const button of document.querySelectorAll("#audience button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.audience === AUDIENCE));
+  }
+  if (forBorrower()) selectTab("check");
+}
+
 /** The lines index.html starts with, for as long as there are no rates to show. */
 function renderWaiting() {
   $("#data-meta").textContent = t("Loading published rates…");
@@ -147,6 +166,7 @@ function renderWaiting() {
  */
 function renderPage() {
   document.documentElement.lang = locale();
+  renderAudience();
   translatePage();
   renderLanguageButton();
   if (!DATA) renderWaiting();
@@ -301,7 +321,7 @@ function readLoan() {
   };
   // From the client's contract, as a figure, as "8.77 less 1.20", or as a margin alone when
   // the lender is in the reference rates table; blank to estimate it.
-  const revert = contractRevert(f.get("revertRate"), { loan, references: REFERENCES, shared: SHARED_REFERENCES });
+  const revert = contractRevert(f.get("revertRate"), { loan, references: ownReferences(), shared: SHARED_REFERENCES });
   const rolls = revert?.rate >= 1 && revert.rate < 20;
   return {
     ...loan,
@@ -431,7 +451,9 @@ function fixedParts(loan, fixed) {
         loan.revertMargin != null
           ? t("The revert rate entered gives a margin but no reference rate.")
           : t("The revert rate entered could not be read."),
-        t(" Write the figure (\"7.49\") or the reference rate and the margin (\"8.77 less 1.20\"), or enter the lender under \"Reference rates\" above."),
+        forBorrower()
+          ? t(" Write the figure (\"7.49\") or the reference rate and the margin (\"8.77 less 1.20\").")
+          : t(" Write the figure (\"7.49\") or the reference rate and the margin (\"8.77 less 1.20\"), or enter the lender under \"Reference rates\" above."),
         revert ? t(" The estimate is used instead.") : "",
       ),
     );
@@ -503,6 +525,7 @@ function afterFeesText(best) {
 
 function renderCheck() {
   const loan = readLoan();
+  const panel = activePanel();
   const summary = $("#check-summary");
   const body = $("#offers tbody");
   body.replaceChildren();
@@ -513,7 +536,7 @@ function renderCheck() {
   const costs = { fees: DATA.fees, switchCost: switchCost(), ...cashbackOptions() };
   // A fixed term still running: leaving has a break cost, and only the months left count.
   const fixedDays = loan.fixedUntil == null ? 0 : loan.fixedUntil - dayOf(new Date());
-  const options = { limit: 12, panel: PANEL, ...costs };
+  const options = { limit: 12, panel, ...costs };
   const fixed = fixedDays > 0 ? checkFixedLoan(DATA.rows, loan, fixedDays, options) : null;
   const { offers, best, atLender } = fixed ?? checkLoan(DATA.rows, loan, options);
   const now = monthlyRepayment(loan.balance, loan.rate, loan.years, loan.repayment);
@@ -524,10 +547,10 @@ function renderCheck() {
         "p",
         {},
         loan.offset
-          ? PANEL
+          ? panel
             ? t("No published variable rate with an offset account on your panel matches this loan.")
             : t("No published variable rate with an offset account matches this loan.")
-          : PANEL
+          : panel
             ? t("No published variable rate on your panel matches this loan.")
             : t("No published variable rate matches this loan."),
       ),
@@ -538,7 +561,7 @@ function renderCheck() {
       el(
         "p",
         { class: "good" },
-        PANEL
+        panel
           ? t("{rate} is at or below the lowest matching published rate on your panel ({lowest}).", rates)
           : t("{rate} is at or below the lowest matching published rate ({lowest}).", rates),
       ),
@@ -557,10 +580,10 @@ function renderCheck() {
         { class: "headline" },
         ...withStrong(
           loan.offset
-            ? PANEL
+            ? panel
               ? t("Lowest matching rate with an offset account on your panel: {rate} at {lender} — <strong>{gap} lower</strong>, about {monthly}/month or {annual}/year.", lowest)
               : t("Lowest matching rate with an offset account: {rate} at {lender} — <strong>{gap} lower</strong>, about {monthly}/month or {annual}/year.", lowest)
-            : PANEL
+            : panel
               ? t("Lowest matching rate on your panel: {rate} at {lender} — <strong>{gap} lower</strong>, about {monthly}/month or {annual}/year.", lowest)
               : t("Lowest matching rate: {rate} at {lender} — <strong>{gap} lower</strong>, about {monthly}/month or {annual}/year.", lowest),
         ),
@@ -649,6 +672,7 @@ function renderLender() {
   const name = displayName(picked);
   if (!BRANDS.includes(picked)) return summary.replaceChildren(el("p", {}, whyNoRates(picked)));
   const loan = readLoan();
+  const panel = activePanel();
   if (![loan.balance, loan.years, loan.lvr].every((n) => n > 0)) {
     return summary.replaceChildren(el("p", {}, t("Fill in balance, years and LVR.")));
   }
@@ -670,7 +694,7 @@ function renderLender() {
       ),
     );
     // An empty panel, or one whose lenders publish nothing for this loan, has no rate to compare with.
-    const market = checkLoan(DATA.rows, loan, { limit: 1, panel: PANEL }).best?.row;
+    const market = checkLoan(DATA.rows, loan, { limit: 1, panel }).best?.row;
     if (market) {
       const above = best.rate - market.rate;
       const lowest = { above: pct(above), rate: pct(market.rate), lender: displayName(market.brand) };
@@ -679,10 +703,10 @@ function renderLender() {
           "p",
           { class: "muted" },
           above < 0.005
-            ? PANEL
+            ? panel
               ? t("That is at or below the lowest matching variable rate of any lender on your panel.")
               : t("That is at or below the lowest matching variable rate of any lender here.")
-            : PANEL
+            : panel
               ? t("{above} above the lowest matching rate on your panel, {rate} at {lender}.", lowest)
               : t("{above} above the lowest matching rate, {rate} at {lender}.", lowest),
         ),
@@ -832,7 +856,7 @@ function renderPanelCount() {
   $("#panel-count").textContent = PANEL
     ? t("Lender panel: {count} of {total} lenders", counts)
     : t("Lender panel: all {total} lenders", counts);
-  $("#offers-title").textContent = PANEL
+  $("#offers-title").textContent = activePanel()
     ? t("Lowest variable rates on your panel ({count} of {total} lenders)", counts)
     : t("Lowest variable rates across all lenders");
 }
@@ -1566,10 +1590,19 @@ async function init() {
 
 // The language first, so that nothing is shown in the wrong one: the address's ?lang=, else
 // the one chosen before in this browser, else the browser's own.
+AUDIENCE = startAudience({ search: location.search, stored: storedAudience() });
 setLanguage(startLanguage({ search: location.search, stored: storedLanguage(), browser: navigator.languages }));
 renderPage();
 $("#language").addEventListener("click", () => {
   storeLanguage(setLanguage(SWITCH[language()].to));
+  renderPage();
+});
+
+$("#audience").addEventListener("click", (e) => {
+  const chosen = e.target.dataset.audience;
+  if (!chosen || chosen === AUDIENCE) return;
+  AUDIENCE = chosen;
+  storeAudience(chosen);
   renderPage();
 });
 

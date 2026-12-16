@@ -528,6 +528,22 @@ The site is static (`site/`): `compare.mjs` holds the matching and repayment mat
 python -m http.server 8177 --directory site
 ```
 
+## Borrower and broker views
+
+Two buttons at the top switch between "I'm a borrower" and "I'm a broker". The broker's view is
+the whole tool and the default. The borrower's view is the one-loan check in words meant for the
+person paying the loan: no lender panel, reference rate table or client book. What was typed
+stays when switching, and the sums are the same. A lender panel or reference rates saved in the
+browser are not used in the borrower's view, because they are not visible there; the shared
+reference rates are.
+
+The choice is kept in the browser. `?for=borrower` or `?for=broker` in the address overrides it,
+so `https://chrisudf.github.io/rate-review/?for=borrower&lang=zh` is a link to send to a borrower
+who reads Chinese. It is a view, not a permission: anyone can switch.
+
+In `site/index.html`, `data-for="broker"` marks what a borrower does not see, and
+`data-i18n-borrower="..."` is the text they read instead of an element's own.
+
 ## Languages
 
 The page is in English and Chinese. The button at the top right ("中文" / "English")

@@ -11,16 +11,20 @@
       <div class="wrap">
         <button type="button" id="language" class="language" lang="zh-CN" aria-label="Switch to Chinese">中文</button>
         <h1>Rate Review</h1>
-        <p class="lede" data-i18n>
+        <p class="lede" data-i18n data-i18n-borrower="Are you paying more than you need to on your home loan? Compare your variable rate with what every lender publishes through the Consumer Data Right.">
           Is a client paying more than they need to? Compare their variable rate with what every
           lender publishes through the Consumer Data Right.
         </p>
+        <div class="audience" id="audience" role="group" aria-label="Who is using this page" data-i18n-attr="aria-label">
+          <button type="button" data-audience="borrower" aria-pressed="false" data-i18n>I'm a borrower</button>
+          <button type="button" data-audience="broker" aria-pressed="true" data-i18n>I'm a broker</button>
+        </div>
         <p class="meta" id="data-meta">Loading published rates…</p>
       </div>
     </header>
 
     <main class="wrap">
-      <details class="panel" id="panel">
+      <details class="panel" id="panel" data-for="broker">
         <summary><span id="panel-count">Lender panel: all lenders</span></summary>
         <p class="muted" data-i18n>
           Tick the lenders you can write loans with. Lowest-rate tables and refinance candidates
@@ -34,7 +38,7 @@
         <div id="panel-list" class="checks"></div>
       </details>
 
-      <details class="panel" id="references">
+      <details class="panel" id="references" data-for="broker">
         <summary><span id="references-count">Reference rates: none entered</span></summary>
         <p class="muted" data-i18n>
           Lenders do not publish their reference rates in the data. Enter the ones you need and a
@@ -99,7 +103,7 @@
         </details>
       </details>
 
-      <nav class="tabs" role="tablist">
+      <nav class="tabs" role="tablist" data-for="broker">
         <button role="tab" id="tab-check" aria-controls="panel-check" aria-selected="true" data-i18n>Check one loan</button>
         <button role="tab" id="tab-book" aria-controls="panel-book" aria-selected="false" data-i18n>Scan a client book</button>
       </nav>
@@ -115,7 +119,7 @@
           <label><span data-i18n>Years remaining</span>
             <input name="years" type="number" step="1" min="1" max="40" value="26" required />
           </label>
-          <label><span data-i18n>LVR (%)</span>
+          <label><span data-i18n data-i18n-borrower="LVR (%): loan ÷ property value">LVR (%)</span>
             <input name="lvr" type="number" step="1" min="1" max="100" value="72" required />
           </label>
           <label><span data-i18n>Purpose</span>
@@ -130,7 +134,7 @@
               <option value="IO" data-i18n>Interest only</option>
             </select>
           </label>
-          <label class="wide"><span data-i18n>Current lender (optional)</span>
+          <label class="wide"><span data-i18n data-i18n-borrower="Your current lender (optional)">Current lender (optional)</span>
             <select name="lender" id="lender-select"><option value="">—</option></select>
           </label>
           <label class="check">
@@ -139,7 +143,7 @@
           <label><span data-i18n>Fixed rate ends (blank if variable)</span>
             <input name="fixedUntil" id="fixed-until" type="date" />
           </label>
-          <label><span data-i18n>Revert rate in the contract (if known)</span>
+          <label><span data-i18n data-i18n-borrower="Rate after the fixed term, from your contract (if known)">Revert rate in the contract (if known)</span>
             <input name="revertRate" id="revert-rate" type="text" inputmode="decimal" placeholder="7.49 or 8.77 less 1.20" data-i18n-attr="placeholder" />
           </label>
           <label><span data-i18n>Current fees ($ a year)</span>
@@ -151,15 +155,15 @@
           <label><span data-i18n>Cashback offers</span>
             <select name="cashbackMode" id="cashback-mode">
               <option value="" data-i18n>Not counted</option>
-              <option value="broker" data-i18n>Count, loan lodged by a broker</option>
-              <option value="direct" data-i18n>Count, client applies direct</option>
+              <option value="broker" data-i18n data-i18n-borrower="Count, applying through a broker">Count, loan lodged by a broker</option>
+              <option value="direct" data-i18n data-i18n-borrower="Count, applying direct">Count, client applies direct</option>
             </select>
           </label>
-          <label><span data-i18n>Expected to stay (months, blank if unknown)</span>
+          <label><span data-i18n data-i18n-borrower="How long you expect to stay (months, blank if unknown)">Expected to stay (months, blank if unknown)</span>
             <input name="stayMonths" id="stay-months" type="number" step="1" min="0" />
           </label>
         </form>
-        <p class="muted" data-i18n>
+        <p class="muted" data-i18n data-i18n-borrower="Switching costs are what it takes to leave your current lender: its discharge fee plus government registration fees. $800 is a placeholder, so enter your own figure. The new lender's published set-up and yearly fees are added from the data. Cashback offers are shown but not counted unless you choose to. If you go through a broker, offers that say they are for direct or online applications are left out.">
           Switching costs are what it takes to leave the current lender: its discharge fee plus
           government registration fees. $800 is a placeholder, so enter your own figure. The new
           lender's published set-up and yearly fees are added from the data. Cashback offers are
@@ -215,7 +219,7 @@
         </div>
       </section>
 
-      <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" hidden>
+      <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" data-for="broker" hidden>
         <p data-i18n-html>
           Upload a CSV of home loans. The file is read in your browser and never uploaded.
           Columns: <code>client, lender, balance, rate, years_left, lvr, purpose, repayment</code>.
