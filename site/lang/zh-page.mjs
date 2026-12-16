@@ -248,10 +248,10 @@ export default {
   "Rate after the fixed term": "固定期结束后的利率",
   "From the contract; estimated when left blank": "看合同；留空就用估算值",
   "Costs and cashback": "费用和返现",
-  "Current fees": "现在的费用",
-  "A year": "每年",
+  "Yearly fees on this loan": "现在贷款的年费",
+  "Package and account fees, total for a year; 0 if none": "套餐费、账户管理费，一年合计；没有就填 0",
   "Switching costs": "转贷成本",
-  "One-off": "一次性",
+  "One-off, to leave the current lender": "一次性，离开现在的贷款机构时付",
   "With the new lender; blank if unknown": "不知道就留空",
   // What a borrower reads in place of the broker's text.
   "Are you paying more than you need to on your home loan? Compare your variable rate with what every lender publishes through the Consumer Data Right.": "你的房贷是不是多付了利息？把你的浮动利率，和每家贷款机构通过 Consumer Data Right 公布的利率比一比。",

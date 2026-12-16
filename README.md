@@ -317,7 +317,7 @@ costs to move:
   a fee with no fixed amount, usually legal costs "at cost").
 - **Switching costs** are typed in: the current lender's discharge fee plus government
   registration fees. The $800 default is a placeholder, not a quote.
-- **Current fees** are what the client pays each year today (`annual_fee` in the CSV), so
+- **Yearly fees on this loan** are what the client pays each year today (`annual_fee` in the CSV), so
   leaving a packaged loan for a no-fee one counts in the move's favour.
 
 - **Cashback offers** are listed under the lender's fees (hover for the bank's conditions) and
