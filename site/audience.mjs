@@ -14,6 +14,14 @@ export function startAudience({ search = "", stored = null } = {}) {
   return [asked, stored].find((name) => AUDIENCES.includes(name)) ?? "broker";
 }
 
+/** The address with `name` set to `value`, if it has that parameter; otherwise as it was. */
+export function switchedAddress(href, name, value) {
+  const url = new URL(href);
+  if (!url.searchParams.has(name)) return href;
+  url.searchParams.set(name, value);
+  return url.href;
+}
+
 /** Read and keep the choice in the browser. Both do nothing where storage is not allowed. */
 export function storedAudience() {
   try {

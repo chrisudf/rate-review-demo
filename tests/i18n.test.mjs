@@ -6,7 +6,7 @@ import { afterEach, test } from "node:test";
 
 import { BOOK_FIELDS, REFERENCE_KINDS, parseCsv, scanBook } from "../site/compare.mjs";
 import { LANGUAGES, N_, TRANSLATIONS, language, locale, setLanguage, startLanguage, t } from "../site/i18n.mjs";
-import { startAudience } from "../site/audience.mjs";
+import { startAudience, switchedAddress } from "../site/audience.mjs";
 import ZH_LOGIC from "../site/lang/zh-logic.mjs";
 import ZH_PAGE from "../site/lang/zh-page.mjs";
 
@@ -157,6 +157,13 @@ test("the view to start in: the address, then the saved choice, then the broker'
   assert.equal(startAudience({ search: "?for=banker", stored: "borrower" }), "borrower");
   assert.equal(startAudience({ stored: "nonsense" }), "broker");
   assert.equal(startAudience(), "broker");
+});
+
+test("switching replaces the choice in the address, and adds nothing to one without it", () => {
+  const site = "https://example.com/rate-review/";
+  assert.equal(switchedAddress(`${site}?for=borrower&lang=zh#x`, "for", "broker"), `${site}?for=broker&lang=zh#x`);
+  assert.equal(switchedAddress(`${site}?for=borrower&lang=zh`, "lang", "en"), `${site}?for=borrower&lang=en`);
+  assert.equal(switchedAddress(site, "for", "broker"), site);
 });
 
 test("a text for borrowers is only on an element whose text is translated, and never says client", () => {

@@ -43,7 +43,7 @@ import {
   tierClosed,
   tierEnds,
 } from "./compare.mjs";
-import { startAudience, storeAudience, storedAudience } from "./audience.mjs";
+import { startAudience, storeAudience, storedAudience, switchedAddress } from "./audience.mjs";
 import { LANGUAGES, N_, language, locale, setLanguage, startLanguage, storeLanguage, storedLanguage, t } from "./i18n.mjs";
 
 // Money reads the same in both languages: "$2,548".
@@ -354,7 +354,8 @@ function referenceWarning(loan, revert) {
         moved: movedText({ ...moved, on: shortDate(moved.on) }),
       }) +
       after +
-      t(" Check it and enter it again.")
+      // A borrower has no table to enter it in: the contract box takes the figure itself.
+      (forBorrower() ? t(" Ask the lender for its current reference rate.") : t(" Check it and enter it again."))
     );
   }
   // A reference rate moves with every rate change: an old entry is used, and flagged.
@@ -449,8 +450,8 @@ function fixedParts(loan, fixed) {
         "p",
         {},
         loan.revertMargin != null
-          ? t("The revert rate entered gives a margin but no reference rate.")
-          : t("The revert rate entered could not be read."),
+          ? t("The rate entered for after the fixed term gives a margin but no reference rate.")
+          : t("The rate entered for after the fixed term could not be read."),
         forBorrower()
           ? t(" Write the figure (\"7.49\") or the reference rate and the margin (\"8.77 less 1.20\").")
           : t(" Write the figure (\"7.49\") or the reference rate and the margin (\"8.77 less 1.20\"), or enter the lender under \"Reference rates\" above."),
@@ -1588,6 +1589,9 @@ async function init() {
   renderCheck();
 }
 
+/** A choice made on the page replaces the one in the address, which would win on a reload. */
+const keepInAddress = (name, value) => history.replaceState(history.state, "", switchedAddress(location.href, name, value));
+
 // The language first, so that nothing is shown in the wrong one: the address's ?lang=, else
 // the one chosen before in this browser, else the browser's own.
 AUDIENCE = startAudience({ search: location.search, stored: storedAudience() });
@@ -1595,6 +1599,7 @@ setLanguage(startLanguage({ search: location.search, stored: storedLanguage(), b
 renderPage();
 $("#language").addEventListener("click", () => {
   storeLanguage(setLanguage(SWITCH[language()].to));
+  keepInAddress("lang", language());
   renderPage();
 });
 
@@ -1603,6 +1608,7 @@ $("#audience").addEventListener("click", (e) => {
   if (!chosen || chosen === AUDIENCE) return;
   AUDIENCE = chosen;
   storeAudience(chosen);
+  keepInAddress("for", chosen);
   renderPage();
 });
 
